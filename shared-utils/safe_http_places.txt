@@ -39,6 +39,12 @@
 52-avatar-alchemist/verify.sh	"    urllib.request.urlopen(req)\n"	NOT A CALL: writes the forged-uploader fixture text
 53-book-writer/mini-app/box/capability_probe.py	with urllib.request.urlopen(base_url, timeout=timeout) as resp:	NOT KEYED: own Worker base URL GET, no headers
 58-podcast-production-engine/scripts/guard-activation-health.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: gateway health HEAD, no headers
+58-podcast-production-engine/scripts/delivery_tracker.py	self._opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect opener (F44 Convert and Flow Location PIT public rail)
+58-podcast-production-engine/scripts/group_record.py	opener = urllib.request.build_opener(_NoRedirect)	ALREADY SAFE: _NoRedirect opener (F32 Convert and Flow PIT REST call)
+58-podcast-production-engine/scripts/guest_invite.py	self._opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect opener (F54 Convert and Flow PIT GET)
+58-podcast-production-engine/scripts/guest_invite.py	opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect opener (F54 Convert and Flow invite webhook POST)
+58-podcast-production-engine/scripts/job_events.py	opener = urllib.request.build_opener(_NoRedirect)	ALREADY SAFE: _NoRedirect opener (F30/F42 Convert and Flow PIT REST call)
+58-podcast-production-engine/scripts/share_kit.py	with urllib.request.urlopen(request, timeout=30) as response:	NOT KEYED: public cover URL download, User-Agent only
 59-anthology-engine/scripts/revoke-anthology-client.sh	with urlopen(req, timeout=4) as resp:	NOT KEYED: intake route probe POST, Content-Type only
 59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(	NOT KEYED: loopback 127.0.0.1 JSON check
 59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public form page GET, no credential

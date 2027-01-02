@@ -30,13 +30,23 @@
     "no_labels": {"check": 4, "forbidden_patterns": ["(?mi)^\\s*Title\\s*:", "(?mi)^\\s*Intro\\s*:", "(?mi)^\\s*Outro\\s*:", "(?mi)^\\s*HOST\\s*:", "(?mi)^\\s*GUEST\\s*:", "(?mi)^\\s*SPEAKER\\s*:", "(?mi)\\bMusic\\s*:", "(?mi)\\bSFX\\s*:", "(?i)\\[\\s*music\\s*\\]", "(?i)\\[\\s*sfx\\s*\\]"], "note": "No Title:, section labels, speaker prefixes, Music or SFX placeholders, or plain-text stage directions.", "af": "AF-POD-LABELS"},
     "title_placement": {"check": 5, "forbidden_prefix_word": "Title", "note": "The word Title never precedes the title; a spoken title is woven into natural speech.", "af": "AF-POD-TITLEPLACE"},
     "speakable_characters": {"check": 6, "note": "Numbers, symbols, abbreviations, and units must be written as spoken. Flag bare digits, currency symbols, percent signs, and common abbreviations left unspoken.", "flag_patterns": ["\\d", "[%$#@&/]", "(?i)\\b(?:e\\.g\\.|i\\.e\\.|etc\\.|vs\\.|Mr\\.|Mrs\\.|Dr\\.)"], "af": "AF-POD-SPEAKABLE"},
-    "tag_syntax": {"check": 7, "default_model": "s2_1_pro", "s2_1_pro": {"open": "[", "close": "]", "note": "S2.1 Pro delivery tags are free-form square brackets."}, "s1_legacy": {"open": "(", "close": ")", "note": "S1 legacy uses parentheses; only when the account is specified S1."}, "rule": "No orphaned or malformed brackets; every opening delimiter has a matching close for the target model.", "af": "AF-POD-TAGSYNTAX"},
+    "tag_syntax": {"check": 7, "default_model": "drama_3", "drama_3": {"open": "[", "close": "]", "paired_tags": ["whisper", "emphasis", "soft", "fast", "slow", "stress", "forceful"], "speaker_tag": "<|speaker:N|>", "note": "Drama 3 takes plain-language directions in square brackets, seven paired word tags in angle brackets, and speaker tags for multi-voice scripts."}, "s2_1_pro": {"open": "[", "close": "]", "note": "S2.1 Pro delivery tags are free-form square brackets."}, "s1_legacy": {"open": "(", "close": ")", "note": "S1 legacy uses parentheses; only when the account is specified S1."}, "rule": "No orphaned or malformed brackets; every opening delimiter has a matching close for the target model.", "af": "AF-POD-TAGSYNTAX"},
     "tag_count_exclusion": {"check": 8, "note": "Word and character counts are recomputed with all tags stripped before comparing against episode_spoken_words.", "af": "AF-POD-TAGEXCLUDE"},
     "word_count_honesty": {"check": 9, "note": "The true tag-stripped spoken count is reported; misreporting is an absolute failure. The prover recomputes and compares against the declared spokenWords.", "af": "AF-POD-WORDHONEST"},
     "forbidden_reference_names": {"check": 10, "seed_entries": [], "source": "style-engine modules (Wave 1.2 to 1.5)", "note": "None of the four reference speakers, their books, or their talks may appear anywhere. The concrete names per style are owned by the style-engine modules and merged over this empty seed at runtime; this config-set does not fabricate them.", "af": "AF-POD-FORBIDNAME"},
     "forbidden_word_by_style": {"check": 11, "map": {"counter_intuitive": ["paradox"], "vulnerable": [], "provocative": [], "passionate": []}, "note": "The word paradox never appears in a Counter Intuitive episode. Additional per-style forbidden words are contributed by the style-engine modules and merged over this map.", "af": "AF-POD-STYLEWORD"},
     "pure_deliverable": {"check": 15, "note": "The script contains the episode and nothing else: no delivery report, no metadata, no notes.", "af": "AF-POD-PURE"},
     "no_intake_contamination": {"check": 16, "compare_against": ["contact_details", "consent_language", "image_description"], "note": "Contact details, consent language, and the image description from the intake payload never appear in the script. The prover compares the script against those intake fields.", "af": "AF-POD-INTAKE-CONTAM"}
+  },
+  "length_bands_by_product": {
+    "$note": "Length bands by product in minutes of finished audio at the words_per_minute_target pacing target. Roundtable bands key on the number of guests in the frozen cast (2 to 4 at launch, up to 8 in Phase Two). host_share_percent is the host's approximate share of the heard words. Added beside the existing episode bands; no existing value changes.",
+    "duo": {"min_minutes": 10, "max_minutes": 15},
+    "roundtable": {
+      "by_guests": [
+        {"guests_min": 2, "guests_max": 4, "min_minutes": 15, "max_minutes": 20, "host_share_percent": 25},
+        {"guests_min": 5, "guests_max": 8, "min_minutes": 20, "max_minutes": 30, "host_share_percent": 20}
+      ]
+    }
   },
   "$exit_codes": {
     "0": "PASS: every SACRED band satisfied and every deterministic Tier 1 check clean.",

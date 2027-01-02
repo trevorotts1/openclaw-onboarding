@@ -73,7 +73,7 @@ EXIT_TENANT_MISMATCH = 5
 KNOWN_CONTAINERS = ("customData", "data", "body", "payload", "contact", "fields", "answers")
 
 CANONICAL_FIELDS = (
-    "mode", "style", "show_name", "host_name", "first_name", "last_name",
+    "product", "mode", "style", "show_name", "host_name", "first_name", "last_name",
     "preferred_pronoun", "q1_answer", "q2_answer", "q3_answer", "q4_answer",
     "q5_answer", "q6_answer", "q7_answer", "transparency_answer", "additional_info",
     "target_runtime", "tts_model", "writing_model", "web_research_tool", "podcast_id",
@@ -86,6 +86,14 @@ ID_FIELDS = ("location_id", "contact_id")
 BOOL_FIELDS = ("retry", "_test")
 ANSWER_TEXT_FIELDS = ("q1_answer", "q2_answer", "q3_answer", "q4_answer", "q5_answer",
                       "q6_answer", "q7_answer", "transparency_answer", "additional_info")
+# F23: the survey product label may arrive in human words. These forms map to
+# the fixed product enum; a missing value becomes basic.
+PRODUCT_HUMAN_FORMS = {
+    "basic": ("basic", "podcast basic", "the host tells my story"),
+    "duo": ("duo", "podcast duo", "join the host in my own voice"),
+    "roundtable": ("roundtable", "podcast roundtable"),
+}
+DEFAULT_PRODUCT = "basic"
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 # Provisioning-time placeholders (e.g. a custom value that was never filled in
@@ -266,6 +274,15 @@ def normalize_enum(field, value, tables):
     return best
 
 
+def normalize_product(value):
+    """Return the canonical product token for a human survey label, or None."""
+    nv = _norm_value(value)
+    for token, forms in PRODUCT_HUMAN_FORMS.items():
+        if any(nv == _norm_value(form) for form in forms):
+            return token
+    return None
+
+
 def _is_id_shaped(value):
     s = str(value).strip()
     if "@" in s or " " in s:
@@ -314,7 +331,13 @@ def validate_and_normalize(raw, tables):
         if isinstance(value, str) and _PLACEHOLDER_RE.search(value):
             warnings.append("field %s carries an unfilled provisioning placeholder; dropped" % field)
             continue
-        if field in ENUM_FIELDS:
+        if field == "product":
+            token = normalize_product(value)
+            if token is None:
+                warnings.append("field product value did not normalize to a known product; dropped")
+                continue
+            canonical[field] = token
+        elif field in ENUM_FIELDS:
             token = normalize_enum(field, value, tables)
             if token is None:
                 warnings.append("field %s value did not normalize to a known enum; dropped" % field)
@@ -337,6 +360,8 @@ def validate_and_normalize(raw, tables):
             canonical[field] = _collapse_ws(value)
         else:
             canonical[field] = value if not isinstance(value, str) else value.strip()
+    if "product" not in canonical:
+        canonical["product"] = DEFAULT_PRODUCT
     return canonical, warnings
 
 

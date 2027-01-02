@@ -92,7 +92,7 @@ are the live cross-checks.
 | `social.accounts.list` … `social.oauth.accounts.list` | `2021-07-28` (alternate `v3`) |
 | `social.statistics`, `social.queues.*`, `social.comments.*` | `v3` |
 | `workflows.list`, `workflows.enroll`, `workflows.remove` | `v3` |
-| `workflows.definition.*`, `workflows.status.publish` | `v4` — **staging-only**, disabled |
+| `workflows.definition.*`, `workflows.status.publish` | `v3`, public API rows (level `D`, blocker `A-UNVERIFIED`), default-deny |
 
 Sending the wrong version for an operation returns 400 or 401.
 
@@ -228,13 +228,14 @@ UI-only flows and workflow-build backstops only.
 
 **Tier-4 workflow-build routing (P3-08 — corrected):** Tier-4 workflow BUILD does **NOT** freehand-navigate the Automations UI with bare agent-browser/Playwright and zero captured selectors — that violates Skill 6's own law ("NO invented CSS is shipped as fact"). It routes through Skill 6's **gated, managed** builder (the designated path, IMPLEMENTED): `06-ghl-install-pages/tools/ghl_workflow_builder.py`, which drives the Automations builder UI through the ONE `browser_manager.sh` singleton gateway (one session, lock=1, TTL, guaranteed teardown, reaper backstop — the same discipline every other Skill 6 builder uses), resolving its steps from the `automations_builder_gates` registry in `tools/gates.json`. Bare agent-browser at `app.gohighlevel.com` for workflow build is retired. *(Implementation status, P3-08: the HARNESS is built and unit-tested against a mocked gateway — `06-ghl-install-pages/tests/test_ghl_workflow_builder.py` proves a token-unset build drives the gated path, quotes the built workflow id, and tears the singleton session down with zero orphan engines; `python3 06-ghl-install-pages/tools/ghl_workflow_builder.py --selftest` is the runnable proof. The Automations step selectors ship `status: runtime` — the harness resolves them against the LIVE DOM via accessibility role/name find hints, per Skill 6's law they are NOT captured CSS asserted as fact; a live-capture hardening pass on the operator's own GHL location flips each to `captured` in `SELECTORS-LIVE-automations.md` (the same follow-on every runtime gate gets). The CI guard protecting this path is live — `06-ghl-install-pages/` and `44-convert-and-flow-operator/` are scan roots of `scripts/guard-agent-browser-managed.sh`. If a required gate is ever absent, the harness REFUSES (`MissingGateError`) rather than freehand-navigate. Skill 41 Layer 0 Build-with-AI paste remains the human-in-loop fallback when even the managed browser session cannot seed.)* **Token circularity (important):** Tier 4 only helps when the Firebase token is unread/misconfigured — the browser session it needs is seeded from the SAME Firebase refresh token whose absence triggers Tier 4. A GENUINELY dead/revoked/expired token does NOT route to Tier 4; it routes to `06-ghl-install-pages/tools/ghl_auth.py`'s gated Tier-2 email-2FA self-heal, which mints a fresh token so the next run is Tier 0 again. See `44-convert-and-flow-operator/SKILL.md` → "Workflow BUILD and EDIT" for the full token-circularity note. (Funnel PAGE content remains browser-only via Skill 6/03, unchanged.)
 
-**Critical constraint — public API is read-only for workflows:**
+**Critical constraint: public workflow authoring stays disabled by default:**
 
-The public API at `services.leadconnectorhq.com/workflows/` is **GET-only** for authoring
-(`workflows.list`; `workflows.enroll` and `workflows.remove` are contact mutations, not
-authoring). There is no verified `POST` to create or edit a workflow via public REST or
-the official MCP. The frozen `workflows.definition.*` rows exist only at `v4`, which is
-**staging-only and disabled**.
+The public API at `services.leadconnectorhq.com/workflows/` documents the workflow definition
+routes (`workflows.definition.*`, `workflows.status.publish`, `Version: v3`), but Skill 44's
+capability gate keeps every one of those rows default-deny until a tenant capability record
+enables it (blocker `A-UNVERIFIED`; no live call at v3 is recorded yet). `workflows.enroll`
+and `workflows.remove` are contact mutations, not authoring. Do not assume a public workflow
+write is live; use Skill 44's internal Build API for authoring today.
 
 The **retired** community MCP historically shipped `ghl_create_workflow` /
 `ghl_update_workflow_actions`. Those names are historical: they wrapped an undocumented
@@ -317,8 +318,9 @@ correct before proceeding:
   tasks. Use the client's selected direct (non-metered) model, their configured default
   model, or an equivalent free model.
 - **Routing a workflow BUILD through the retired community MCP** — the public `/workflows/`
-  API is GET-only for authoring, and the community transport is retired. V4 workflow
-  definition endpoints are staging-only and disabled. Use Skill 44 internal Build API.
+  API documents the definition routes at `Version: v3`, but the capability gate keeps them
+  default-deny (blocker `A-UNVERIFIED`), and the community transport is retired. Use Skill 44
+  internal Build API.
 - **Routing a lookup to Tier 4 (browser)** — the browser tier is for UI-only flows and
   workflow-build backstops. A contact lookup NEVER goes to the browser.
 - **Skipping the fail-fast credential preflight** — if credentials are missing, the

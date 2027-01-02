@@ -69,6 +69,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -106,6 +107,23 @@ STATE_BRIDGE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 STATE_BRIDGE_MODE_STYLE = ("personal_podcast_style", "interview_style_podcast",
                            "counter_intuitive", "vulnerable", "provocative",
                            "passionate")
+
+# Wave 2 event door (SPEC shared event contract and F42). A sender event is a
+# JSON object with source set to exactly podcast-event, an event_id made by the
+# sender, an event name and at. Before any survey logic, handle() saves it
+# durably as events/<event_id>.json in the events folder beside the job
+# database, then runs job_events.py handle --payload <that file> and returns
+# its result. A file with the same event_id in the events folder or in a
+# terminal folder (done, failed, unknown) is answered as an accepted duplicate
+# and nothing more happens, so the same event is never handled twice.
+# job_events.py resolves the same events folder from podcast_state.resolve_db_path.
+EVENT_SOURCE = "podcast-event"
+EVENT_FOLDER_NAME = "events"
+EVENT_TERMINAL_DIRS = ("done", "failed", "unknown")
+EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+JOB_EVENTS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "..", "job_events.py")
+EVENT_HANDLE_TIMEOUT_SECONDS = 900
 
 MAX_PAYLOAD_BYTES_DEFAULT = 512000
 MAX_FIELD_CHARS_DEFAULT = 20000
@@ -357,6 +375,8 @@ def _bridge_to_sqlite(jk, canonical, base, config):
     style = str(canonical.get("style", "")).strip()
     contact_id = str(canonical.get("contact_id", "")).strip()
     location_id = str(canonical.get("location_id", "")).strip()
+    invitation_id = str(canonical.get("invitation_id", "")).strip()
+    product = str(canonical.get("product", "")).strip() or "basic"
     if not (mode and style and contact_id and location_id):
         return False, "missing canonical create fields (mode/style/contact_id/location_id)"
     if mode not in STATE_BRIDGE_MODE_STYLE or style not in STATE_BRIDGE_MODE_STYLE:
@@ -373,8 +393,11 @@ def _bridge_to_sqlite(jk, canonical, base, config):
     argv = [sys.executable or "python3", STATE_BRIDGE_SCRIPT, "--json", "create",
             "--client-id", client_id, "--location-id", location_id,
             "--contact-id", contact_id, "--mode", mode, "--style", style,
+            "--product", product,
             "--payload-file", payload_file, "--job-key", jk,
             "--ledger-dir", str(ledger.ledger_dir(base))]
+    if invitation_id:
+        argv.extend(["--invitation-id", invitation_id])
     if not os.path.isfile(STATE_BRIDGE_SCRIPT):
         return False, "state writer absent (%s)" % STATE_BRIDGE_SCRIPT
     try:
@@ -393,8 +416,206 @@ def _bridge_to_sqlite(jk, canonical, base, config):
     return True, str(job_id)
 
 
+def _events_dir():
+    """Events folder beside the job database, resolved like podcast_state.resolve_db_path()."""
+    explicit = os.environ.get("PODCAST_DB_PATH")
+    if explicit:
+        db_path = os.path.abspath(os.path.expanduser(explicit))
+    else:
+        db_path = os.path.join(os.path.expanduser("~"), ".openclaw", "podcast-engine",
+                               "podcast-engine.db")
+    return os.path.join(os.path.dirname(db_path), EVENT_FOLDER_NAME)
+
+
+def _is_event_body(body):
+    """True when body carries the exact event source marker."""
+    return isinstance(body, dict) and body.get("source") == EVENT_SOURCE
+
+
+def _event_validation_error(body):
+    """Return the first invalid event field name, or None when the shape holds."""
+    event_id = body.get("event_id")
+    if not isinstance(event_id, str) or EVENT_ID_RE.fullmatch(event_id) is None:
+        return "event_id"
+    event_name = body.get("event")
+    if not isinstance(event_name, str) or not event_name.strip():
+        return "event"
+    at = body.get("at")
+    if not isinstance(at, str) or not at.strip():
+        return "at"
+    return None
+
+
+def _event_terminal_dir(events_dir, filename):
+    """Return done/failed/unknown when a terminal copy of the event already exists."""
+    for sub in EVENT_TERMINAL_DIRS:
+        if os.path.isfile(os.path.join(events_dir, sub, filename)):
+            return sub
+    return None
+
+
+def _event_duplicate_verdict(event_name, event_id, already_in):
+    """Accepted result for an event_id that was already saved or handled."""
+    return {"ack_http": 200, "ok": True, "status": "accepted",
+            "event": event_name, "event_id": event_id, "duplicate": True,
+            "already_in": already_in}
+
+
+def _write_event_file(events_dir, filename, body):
+    """Durably create events/<filename> exclusively (file 0600, folder 0700).
+
+    Writes the JSON to a temp sibling, fsyncs it, then hard-links it to the final
+    name, so the event file appears only complete and a second delivery of the
+    same event_id loses the link. Returns True only when this call created it.
+    """
+    os.makedirs(events_dir, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(events_dir, 0o700)
+    except OSError:
+        pass
+    target = os.path.join(events_dir, filename)
+    payload = json.dumps(body, sort_keys=True, indent=2, ensure_ascii=False).encode("utf-8")
+    tmp = os.path.join(os.path.dirname(events_dir),
+                       ".podcast-event-%d-%d.tmp" % (os.getpid(), time.time_ns()))
+    fd = None
+    try:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        fd = None
+    if fd is not None:
+        created = None
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.link(tmp, target)
+                created = True
+            except FileExistsError:
+                created = False
+            except OSError:
+                created = None
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        if created is not None:
+            if created:
+                try:
+                    dfd = os.open(events_dir, os.O_RDONLY)
+                    try:
+                        os.fsync(dfd)
+                    finally:
+                        os.close(dfd)
+                except OSError:
+                    pass
+            return created
+    # Fallback for a filesystem without hard links: exclusive create + write.
+    try:
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def _parse_json_stdout(text):
+    """Parse the one JSON object job_events.py prints on stdout."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return None
+    candidates = [stripped]
+    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+    if lines:
+        candidates.append(lines[-1])
+    for candidate in candidates:
+        try:
+            obj = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _handle_event(body, config):
+    """Validate and durably save one event, then run job_events.py on that file.
+
+    Never falls through to survey logic. Returns the job_events.py result, an
+    accepted duplicate result, a rejected result for a bad event shape, or an
+    error result when the event cannot be saved.
+    """
+    field = _event_validation_error(body)
+    if field:
+        return {"ack_http": 200, "status": "rejected", "reason": "invalid_event",
+                "invalid_field": field}
+    event_id = body["event_id"]
+    event_name = body["event"]
+    filename = event_id + ".json"
+    events_dir = _events_dir()
+    target = os.path.join(events_dir, filename)
+    if (os.path.basename(target) != filename
+            or os.path.dirname(os.path.abspath(target)) != os.path.abspath(events_dir)):
+        return {"ack_http": 200, "status": "rejected", "reason": "invalid_event",
+                "invalid_field": "event_id"}
+    already = _event_terminal_dir(events_dir, filename)
+    if already or os.path.exists(target):
+        return _event_duplicate_verdict(event_name, event_id, already or "pending")
+    base = (config or {}).get("base")
+    try:
+        created = _write_event_file(events_dir, filename, body)
+    except OSError as exc:
+        return {"ack_http": 500, "status": "error", "reason": "event_save_failed",
+                "operator_alert": emit_operator_alert("event_save_failed", base,
+                                                      detail=type(exc).__name__)}
+    if not created:
+        return _event_duplicate_verdict(event_name, event_id,
+                                        _event_terminal_dir(events_dir, filename) or "pending")
+    # A concurrent worker may have finished this event_id between the check and
+    # our link: the freshly created copy is then the duplicate, so remove it.
+    already = _event_terminal_dir(events_dir, filename)
+    if already:
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        return _event_duplicate_verdict(event_name, event_id, already)
+    if not os.path.isfile(JOB_EVENTS_SCRIPT):
+        return {"ack_http": 200, "ok": True, "status": "accepted", "event": event_name,
+                "event_id": event_id, "duplicate": False, "queued": True}
+    argv = [sys.executable or "python3", JOB_EVENTS_SCRIPT, "handle", "--payload", target]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=EVENT_HANDLE_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ack_http": 200, "ok": True, "status": "accepted", "event": event_name,
+                "event_id": event_id, "duplicate": False, "queued": True,
+                "error": type(exc).__name__}
+    result = _parse_json_stdout(proc.stdout)
+    if result is not None:
+        result.setdefault("ack_http", 200)
+        return result
+    return {"ack_http": 200, "ok": True, "status": "accepted", "event": event_name,
+            "event_id": event_id, "duplicate": False, "queued": True,
+            "exit_code": proc.returncode}
+
+
 def handle(body, config, tables=None, client=None):
     """Run the full deterministic fast-ACK pipeline. Returns the ACK verdict."""
+    if _is_event_body(body):  # podcast-event gate: runs before any survey logic
+        return _handle_event(body, config)
     tables = tables or mapper.load_tables()
     base = config.get("base")
     expected_loc = config.get("expected_location_id")
@@ -530,7 +751,10 @@ def _safe_verdict(verdict):
     keep = ("ack_http", "status", "job", "decision", "state", "delivery_count",
             "missing", "flow_id", "advance", "test", "retry", "quarantine",
             "flow_op", "operator_alert", "overlimit_fields", "reason",
-            "job_id", "bridge", "bridge_error")
+            "job_id", "bridge", "bridge_error",
+            "ok", "event", "event_id", "duplicate", "already_in", "queued",
+            "moved_to", "tries", "exit_code", "case_open", "error", "reasons",
+            "handler", "invalid_field")
     return {k: verdict[k] for k in keep if k in verdict}
 
 

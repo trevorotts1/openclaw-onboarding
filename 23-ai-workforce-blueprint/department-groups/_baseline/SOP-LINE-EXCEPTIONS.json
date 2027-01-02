@@ -2,9 +2,9 @@
  "version": 1,
  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository. An entry may carry file_sha256 instead of file (plus line_count/line_sha256_sample) when the file path itself names a client brand banned from this repository; the guard resolves the hash against the start inventory.",
  "counts": {
-  "onboarding": 190,
+  "onboarding": 196,
   "999": 8,
-  "total": 198
+  "total": 204
  },
  "exceptions": [
   {
@@ -1614,6 +1614,66 @@
    "status": "replaced",
    "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
    "replacing_line": "| Video | `agnes-video-v2.0` | Kie `happywan/video` | Kie `veo3_fast` | — | written client approval; provider-audit gate; re-run clip QC |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "old_line_sha256": "9b20b9c0b309946c551f2d34dd338b5568ae5ff0c647e0eba92b89db1126bc81",
+   "old_line_display": "6. DRAFT. Full script in Final Draft format: prose only, everything speakable, numbers and symbols written as spoken, Fish Audio square-bracket tags embedded (one tag roughly every two to five sentences, concentrated at pivots). Still `writing`.",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): draft step now names the Drama 3 voice directions in modules/tagging.md (roughly every 2 to 3 sentences) instead of generic square-bracket tags.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "replacing_line": "6. DRAFT. Full script in Final Draft format: prose only, everything speakable, numbers and symbols written as spoken, Fish Audio voice directions embedded per `58-podcast-production-engine/modules/tagging.md` (a new direction roughly every two to three sentences and every time the feeling changes, concentrated at pivots). Still `writing`."
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "old_line_sha256": "dffd4f7c07af391409f5f88df9ea9e07598cf69aff23509c2ac15b429f752cc9",
+   "old_line_display": "11. AUDIO. Fish Audio model `s2.1-pro` (selected via HTTP header) with the client's OWN `reference_id`, mp3 at 192; the free tier `s2.1-pro-free` is structurally refused for client content. Split at natural beat boundaries if a per-request limit demands (never mid-sentence, never mid-tag), `condition_on_previous_chunks` true, ffmpeg-join seamlessly, master to the department loudness doctrine (minus 14 to minus 16 LUFS integrated), verify with ffprobe. `advance` to `producing_audio`.",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): audio step now names Fish Audio model drama-3 on the approved list instead of s2.1-pro.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "replacing_line": "11. AUDIO. Fish Audio model `drama-3` (selected via HTTP header; only a model on the approved list is accepted) with the client's OWN `reference_id`, mp3 at 192; the free tier `s2.1-pro-free` is structurally refused for client content. Split at natural beat boundaries if a per-request limit demands (never mid-sentence, never mid-tag), `condition_on_previous_chunks` true, ffmpeg-join seamlessly, master to the department loudness doctrine (minus 14 to minus 16 LUFS integrated), verify with ffprobe. `advance` to `producing_audio`."
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "old_line_sha256": "65d5b348c254c7fc3d28be04a4cec5912ca675cb789b6588856f9cb811274598",
+   "old_line_display": "12.5. SHOW NOTES. Draft thorough, enticing show notes (800 to 2500 characters) from the frozen research package and the blueprint alone (thesis, power statements, takeaways, case studies), routed through `model_router.py route` on the content tier (the client's chosen content model, or the client's configured default model; never an Anthropic model), honoring the writing rules (zero em dashes, no triple backticks or code-fence markers). This is the ONE source of the Podbean description: shorter than the 200-character floor is a defect, never publishable. Persist via `podcast_state.py output --field episode_description`; Step 15 resolves it from the ledger by default. The publish script's silent title-substitution fallback is dead for real publishes.",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): show notes step drops the 'never an Anthropic model' clause; the router handles model choice and deny patterns.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "replacing_line": "12.5. SHOW NOTES. Draft thorough, enticing show notes (800 to 2500 characters) from the frozen research package and the blueprint alone (thesis, power statements, takeaways, case studies), routed through `model_router.py route` on the content tier (the client's chosen content model, or the client's configured default model), honoring the writing rules (zero em dashes, no triple backticks or code-fence markers). This is the ONE source of the Podbean description: shorter than the 200-character floor is a defect, never publishable. Persist via `podcast_state.py output --field episode_description`; Step 15 resolves it from the ledger by default. The publish script's silent title-substitution fallback is dead for real publishes."
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "old_line_sha256": "76014734ee0449e6fae2c645b0c1b352e02446d0f87b60fa8fbcdf0f58fd7f3a",
+   "old_line_display": "## 6. RUNTIME MODEL ROUTING (no Anthropic ever ships in runtime)",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): section 6 heading now reads '(the client chooses the models)'.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "replacing_line": "## 6. RUNTIME MODEL ROUTING (the client chooses the models)"
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "old_line_sha256": "a8b49fff7f1d95f1365323c691331eb42d7a8b94f24934eee57ebb8a49319b2b",
+   "old_line_display": "All content work routes through `model_router.py` on the content tier (thinking high), which resolves the client's explicit choice for the tier first, then the client's configured default model; if neither exists, the run stops and asks the client rather than silently substituting a named model. The client's configured fallback model is the final fallback. No Anthropic model id, provider, package, key, or host appears in any runtime file; `guard-no-anthropic-runtime.py` enforces this at the merge gate and refuses deny-pattern substitutions at runtime. The judge tier used at Step 9 is always distinct from the writer tier.",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): routing paragraph replaces the Anthropic sentence with the client-listed deny-pattern refusal.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-01-ENGINE-RUNBOOK.md",
+   "replacing_line": "All content work routes through `model_router.py` on the content tier (thinking high), which resolves the client's explicit choice for the tier first, then the client's configured default model; if neither exists, the run stops and asks the client rather than silently substituting a named model. The client's configured fallback model is the final fallback. The router refuses at call time any model id matching a client-listed deny pattern (the shipped list is empty): a deny match is a HARD ERROR, never a silent fallback. The judge tier used at Step 9 is always distinct from the writer tier."
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/podcast-craft/SOP-PODCAST-05-EPISODE-QC.md",
+   "old_line_sha256": "2af73372892f5567a318d803f29cc43e5e0ffeb36f8e898a8bce203af06156ff",
+   "old_line_display": "7. TAG SYNTAX INTEGRITY: balanced, non-nested, non-empty delivery tags in the target model's delimiter, and no tag wearing the other model's delimiter.",
+   "reason": "F05 podcast SOP rewrite (QC_PASSED): tag syntax integrity check now spells out the Drama 3 seven paired word tags and speaker-tag rules.",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-05-EPISODE-QC.md",
+   "replacing_line": "7. TAG SYNTAX INTEGRITY: balanced, non-nested, non-empty delivery tags in the target model's delimiter, and no tag wearing the other model's delimiter. For Drama 3 this also covers the seven paired word tags (each opened and closed inside one paragraph and one speaker turn, never nested) and the speaker tags (each inside the declared cast size)."
   }
  ]
 }

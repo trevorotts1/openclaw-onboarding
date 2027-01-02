@@ -5,14 +5,14 @@ Frozen by the GHL modernization contract ledger, 2026-10-18 (GU-004 sections
 Version comes from the official workflows operation page
 https://marketplace.gohighlevel.com/docs/ghl/workflows/<operation-slug>/.
 
-F11 reconciliation (2026-11-07): the five operation pages are now published on
-the PRODUCTION marketplace and each documents Version ``v3``, while the frozen
-rows still carry staging-only ``v4`` (level ``S``, blocker ``B-V4-S``). The
-rows are deliberately NOT re-frozen here -- that is a ledger decision, and six
-pinned contract tests plus ``evidence/W18`` assert the frozen literals. What
-matters for a caller is unchanged: every V4 operation is default-deny through
-the capability gate, so the version gap can never silently reach transport.
-``B-V4-S`` is the named blocker for the re-freeze.
+F20 re-freeze (2027-01-01): the five operation pages are published on the
+PRODUCTION marketplace and each documents Version ``v3``; the frozen rows now
+carry public ``v3`` (level ``D``, blocker ``A-UNVERIFIED``, production doc
+URLs), and ``_validate_operation_map`` below requires every mapped row to
+carry the READ row Version. What matters for a caller is unchanged: every V4
+operation is default-deny through the capability gate, so the rows can never
+silently reach transport. ``A-UNVERIFIED`` is the named blocker until a live
+call at v3 is recorded.
 
 Every V4 operation is capability-gated and default-deny.  No write can reach
 transport while its capability row is disabled, and a disabled call still
@@ -130,11 +130,10 @@ def _row_wire_version() -> str:
     """The wire Version the five workflow-definition rows carry today.
 
     Read from the READ row so there is still exactly ONE declaration of the
-    literal -- the registry. When the ledger re-freezes the family (F11; the
-    production pages now document ``v3`` while the frozen rows still say
-    ``v4``), the adapter follows the registry with no second constant to
-    forget. A row change that skips this adapter's contract still fails at
-    import.
+    literal -- the registry. F20 re-froze the family to the public API
+    (``v3``, level ``D``, blocker ``A-UNVERIFIED``); the adapter follows the
+    registry with no second constant to forget. A row change that skips this
+    adapter's contract still fails at import.
     """
     return OPERATIONS[READ_OPERATION].version
 

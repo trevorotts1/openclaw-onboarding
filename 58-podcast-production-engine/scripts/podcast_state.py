@@ -187,6 +187,44 @@ QUEUE_STATES = {"none", "held", "resumed", "aged_out"}
 # Services that can deplete mid-run and push a job to the credit-out queue.
 QUEUE_SERVICES = {"kie_ai", "ollama_cloud", "openrouter", "fish_audio"}
 
+# Reasons a job can be held before publishing. These are NOT credit-out holds:
+# they never enter the credit-out queue, carry no service and never auto resume.
+PUBLISH_HOLD_REASONS = (
+    "publish_destination_missing",
+    "publish_destination_ambiguous",
+    "publish_outcome_unknown",
+)
+
+# F22: Podcast Duo and Roundtable vocabulary (SPEC wave 4 fixed names).
+PRODUCTS = ("basic", "duo", "roundtable")
+GATES = ("none", "waiting_voice", "waiting_review", "waiting_group")
+SPEAKER_ROLES = ("host", "guest")
+SPEAKER_ANSWERS_STATES = ("none", "saved", "finished")
+SPEAKER_SAMPLE_STATES = ("none", "uploaded", "ready", "failed", "expired", "deleted")
+INVITATION_PURPOSES = ("interview", "progress")
+INVITATION_STATES = ("created", "sent", "opened", "finished", "expired", "replaced")
+PERMISSION_STATES = ("active", "revoked", "used_up")
+PERMISSION_USE_STATES = ("reserved", "used")
+VOICE_SAMPLE_STATES = ("pending_upload", "stored", "expired", "delete_requested", "deleted")
+GROUP_STATES = ("open", "started", "closed")
+
+# F22: the voice, permission, sample, link and upload numbers live in ONE config
+# file (SPEC section 3 timing table). No copy of them is typed into this script.
+VOICE_RULES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "voice-rules.json"
+)
+_VOICE_RULES_CACHE = None
+
+
+def voice_rules() -> dict:
+    """Read the voice-rules numbers from config/voice-rules.json (single source)."""
+    global _VOICE_RULES_CACHE
+    if _VOICE_RULES_CACHE is None:
+        with open(VOICE_RULES_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        _VOICE_RULES_CACHE = (data.get("podcast_engine") or {}).get("voice_rules") or {}
+    return _VOICE_RULES_CACHE
+
 # SQLite status -> intake-ledger state vocabulary (webhook-design Section 3.2).
 # The ledger uses short names for three stages (qc/art/audio); everything else
 # matches. queue_state=aged_out overrides to the ledger 'aged_out' state.
@@ -310,6 +348,30 @@ def new_job_id() -> str:
 def new_token_id() -> str:
     return "pdt_" + ulid()
 
+def new_speaker_id() -> str:
+    return "spk_" + ulid()
+
+def new_invitation_id() -> str:
+    return "inv_" + ulid()
+
+def new_permission_id() -> str:
+    return "perm_" + ulid()
+
+def new_use_id() -> str:
+    return "use_" + ulid()
+
+def new_sample_id() -> str:
+    return "smp_" + ulid()
+
+def new_group_id() -> str:
+    return "grp_" + ulid()
+
+def _blank_to_none(value):
+    """An optional CLI value of empty string clears the column to NULL."""
+    if value is None or value == "":
+        return None
+    return value
+
 
 # ---------------------------------------------------------------------------
 # Redaction filter (Section 5.4). Never let a secret value or PII shape reach
@@ -361,6 +423,9 @@ CREATE TABLE IF NOT EXISTS podcast_jobs (
   location_id       TEXT NOT NULL,
   contact_id        TEXT NOT NULL,
   submission_fingerprint TEXT NOT NULL,
+  invitation_id     TEXT,
+  product           TEXT NOT NULL DEFAULT 'basic',
+  gate              TEXT NOT NULL DEFAULT 'none',
 
   mode              TEXT NOT NULL CHECK (mode IN ('personal_podcast_style','interview_style_podcast')),
   style             TEXT NOT NULL CHECK (style IN ('counter_intuitive','vulnerable','provocative','passionate')),
@@ -377,6 +442,7 @@ CREATE TABLE IF NOT EXISTS podcast_jobs (
                       'producing_audio','publishing','enrolling','complete',
                       'failed','queued_credit_out','blocked_standing')),
   resume_stage      TEXT,
+  hold_reason       TEXT,
   attempt_count     INTEGER NOT NULL DEFAULT 0,
   failed_step       TEXT,
   last_error        TEXT,
@@ -490,6 +556,106 @@ CREATE TABLE IF NOT EXISTS podcast_client_state (
   deactivated_at TEXT,
   note        TEXT
 );
+
+-- F22: Podcast Duo and Roundtable tables (SPEC wave 4).
+CREATE TABLE IF NOT EXISTS podcast_speakers (
+  speaker_id         TEXT PRIMARY KEY,
+  job_id             TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
+  contact_id         TEXT,
+  speaker_index      INTEGER NOT NULL,
+  role               TEXT NOT NULL CHECK (role IN ('host','guest')),
+  display_name       TEXT,
+  pronunciation_hint TEXT,
+  sample_id          TEXT,
+  answers_state      TEXT NOT NULL DEFAULT 'none' CHECK (answers_state IN ('none','saved','finished')),
+  sample_state       TEXT NOT NULL DEFAULT 'none' CHECK (sample_state IN ('none','uploaded','ready','failed','expired','deleted')),
+  included           INTEGER NOT NULL DEFAULT 1,
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_psp_job ON podcast_speakers(job_id, speaker_index);
+CREATE INDEX IF NOT EXISTS idx_psp_contact ON podcast_speakers(contact_id);
+
+CREATE TABLE IF NOT EXISTS podcast_invitations (
+  invitation_id        TEXT PRIMARY KEY,
+  job_id               TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
+  contact_id           TEXT NOT NULL,
+  show_name            TEXT,
+  product              TEXT NOT NULL DEFAULT 'basic',
+  purpose              TEXT NOT NULL DEFAULT 'interview' CHECK (purpose IN ('interview','progress')),
+  token_hash           TEXT NOT NULL UNIQUE,
+  token_expires_at     TEXT NOT NULL,
+  state                TEXT NOT NULL DEFAULT 'created' CHECK (state IN ('created','sent','opened','finished','expired','replaced')),
+  question_set_version TEXT,
+  reminder_count       INTEGER NOT NULL DEFAULT 0,
+  last_sent_at         TEXT,
+  created_at           TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at           TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pinv_job ON podcast_invitations(job_id);
+CREATE INDEX IF NOT EXISTS idx_pinv_contact ON podcast_invitations(contact_id);
+
+CREATE TABLE IF NOT EXISTS podcast_voice_permissions (
+  permission_id   TEXT PRIMARY KEY,
+  client_id       TEXT NOT NULL,
+  show_name       TEXT NOT NULL,
+  contact_id      TEXT NOT NULL,
+  wording_version TEXT NOT NULL,
+  granted_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  scope           TEXT NOT NULL,
+  max_episodes    INTEGER NOT NULL,
+  state           TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','revoked','used_up')),
+  revoked_at      TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pvp_guest_show ON podcast_voice_permissions(client_id, show_name, contact_id);
+CREATE INDEX IF NOT EXISTS idx_pvp_contact ON podcast_voice_permissions(contact_id);
+
+CREATE TABLE IF NOT EXISTS podcast_permission_uses (
+  use_id        TEXT PRIMARY KEY,
+  permission_id TEXT NOT NULL REFERENCES podcast_voice_permissions(permission_id) ON DELETE CASCADE,
+  job_id        TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('reserved','used')),
+  at            TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (permission_id, job_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ppu_permission ON podcast_permission_uses(permission_id, state);
+
+CREATE TABLE IF NOT EXISTS podcast_voice_samples (
+  sample_id          TEXT PRIMARY KEY,
+  permission_id      TEXT NOT NULL REFERENCES podcast_voice_permissions(permission_id) ON DELETE CASCADE,
+  contact_id         TEXT,
+  store              TEXT,
+  file_ref           TEXT,
+  transcript         TEXT,
+  sha256             TEXT,
+  size_bytes         INTEGER,
+  seconds            REAL,
+  uploaded_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  first_published_at TEXT,
+  expires_at         TEXT,
+  state              TEXT NOT NULL DEFAULT 'pending_upload' CHECK (state IN ('pending_upload','stored','expired','delete_requested','deleted')),
+  delete_due_at      TEXT,
+  deleted_at         TEXT,
+  delete_proof       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pvs_permission ON podcast_voice_samples(permission_id, state);
+CREATE INDEX IF NOT EXISTS idx_pvs_contact ON podcast_voice_samples(contact_id);
+
+CREATE TABLE IF NOT EXISTS podcast_groups (
+  group_id        TEXT PRIMARY KEY,
+  job_id          TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
+  topic           TEXT,
+  main_question   TEXT,
+  host_contact_id TEXT,
+  deadline_at     TEXT,
+  min_guests      INTEGER NOT NULL,
+  max_guests      INTEGER NOT NULL,
+  state           TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','started','closed')),
+  cast_frozen_at  TEXT,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pg_job ON podcast_groups(job_id);
 """
 
 
@@ -508,6 +674,22 @@ def ensure_dirs(db_path: str) -> None:
             pass
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that shipped after the database was first created.
+
+    Idempotent: columns already present are left untouched.
+    """
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(podcast_jobs)").fetchall()}
+    if "invitation_id" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN invitation_id TEXT")
+    if "hold_reason" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN hold_reason TEXT")
+    if "product" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN product TEXT NOT NULL DEFAULT 'basic'")
+    if "gate" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN gate TEXT NOT NULL DEFAULT 'none'")
+
+
 def connect(db_path: str) -> sqlite3.Connection:
     ensure_dirs(db_path)
     fresh = not os.path.exists(db_path)
@@ -517,6 +699,7 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 30000;")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     if fresh and os.path.exists(db_path):
         try:
             os.chmod(db_path, 0o600)
@@ -823,6 +1006,10 @@ def _is_publish_required_preset(preset: str | None) -> bool:
 
 OPERATOR_RELEASE_ENV = "PODCAST_OPERATOR_RELEASE"
 
+#: Operator reconciliation token for a publish_outcome_unknown hold: names the
+#: job a person has checked in the channel before its hold may be released.
+OPERATOR_RECONCILE_ENV = "PODCAST_OPERATOR_RECONCILE"
+
 #: Transitions that put client-facing content in front of an audience. These
 #: are the only ones the gates below stop; earlier production stages stay free
 #: to move so a blocked job can still be worked on.
@@ -845,14 +1032,15 @@ def canonical_guest_id(contact_id) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(contact_id or "").lower())
 
 
-def _release_granted(token: str) -> bool:
+def _release_granted(token: str, env_var: str = OPERATOR_RELEASE_ENV) -> bool:
     """True when the operator explicitly released THIS job / guest.
 
     The env var holds a comma- or whitespace-separated list of job ids or guest
     ids. Matching is canonical so the operator never has to reproduce
     punctuation exactly, and an empty or unset value never releases anything.
+    env_var selects the operator token variable (release gates by default).
     """
-    raw = os.environ.get(OPERATOR_RELEASE_ENV, "")
+    raw = os.environ.get(env_var, "")
     if not raw.strip() or not token:
         return False
     wanted = canonical_guest_id(token)
@@ -860,6 +1048,21 @@ def _release_granted(token: str) -> bool:
         return False
     return any(canonical_guest_id(part) == wanted
                for part in re.split(r"[,\s]+", raw) if part)
+
+
+def _invitation_key(value) -> str | None:
+    """Trimmed invitation id, or None when none was supplied."""
+    text = str(value or "").strip()
+    return text or None
+
+
+def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
+    """job_id of any job of this client that already holds this invitation."""
+    row = conn.execute(
+        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND invitation_id = ?",
+        (client_id, invitation_id),
+    ).fetchone()
+    return row["job_id"] if row else None
 
 
 def published_jobs_for_guest(conn, client_id: str, contact_id: str,
@@ -882,7 +1085,7 @@ def published_jobs_for_guest(conn, client_id: str, contact_id: str,
         return []
     rows = conn.execute(
         "SELECT job_id, contact_id, episode_title, podbean_permalink, "
-        "publish_timestamp, status FROM podcast_jobs WHERE client_id = ? AND mode = "
+        "publish_timestamp, status, invitation_id FROM podcast_jobs WHERE client_id = ? AND mode = "
         "'interview_style_podcast' AND ("
         "publish_timestamp IS NOT NULL OR podbean_permalink IS NOT NULL "
         "OR status = 'complete')",
@@ -1037,7 +1240,13 @@ def assert_release_gates(conn, job_id: str, row, to_status: str) -> list:
     prior = (published_jobs_for_guest(conn, row["client_id"], row["contact_id"],
                                       exclude_job_id=job_id)
              if row["mode"] == "interview_style_podcast" else [])
-    if prior:
+    # A returning guest's NEW invitation is a new episode: a prior published
+    # episode for the guest does not block when this job carries a non-empty
+    # invitation_id that is different from every prior published job's.
+    this_invitation = _invitation_key(row["invitation_id"])
+    prior_invitations = {_invitation_key(r["invitation_id"]) for r in prior}
+    new_invitation = bool(this_invitation) and this_invitation not in prior_invitations
+    if prior and not new_invitation:
         first = prior[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
                  or "already marked complete")
@@ -1380,6 +1589,7 @@ def cmd_create(conn, args):
         payload = json.load(fh)
 
     _assert_active(conn, args.client_id)
+    invitation_id = _invitation_key(args.invitation_id)
 
     # SK2-14: the webhook layer already computed the authoritative canonical
     # job_key over the SUPERSET of submission fields (webhook/job_key.HASH_FIELDS).
@@ -1420,7 +1630,7 @@ def cmd_create(conn, args):
         # run-begin is idempotent; mirroring on the duplicate path heals a card
         # missed while the board was down during the original create.
         row = _load_job(conn, job_id)
-        _board_mirror_create(job_id, row["client_id"], row["show_name"])
+        _board_mirror_create(row)
         return
 
     # Guest-identity duplicate guard (client safety). The fingerprint lookup
@@ -1433,7 +1643,12 @@ def cmd_create(conn, args):
     # contact, so this would refuse every Personal episode after the first.
     already = (published_jobs_for_guest(conn, args.client_id, args.contact_id)
                if args.mode == "interview_style_podcast" else [])
-    if already and not _release_granted(args.contact_id):
+    # A new invitation is a new episode: when the guest already has a published
+    # job, let this one through only when the invitation is non-empty and no
+    # job of this client already holds it. Every other case refuses as before.
+    new_invitation = (args.mode == "interview_style_podcast" and bool(invitation_id)
+                      and not _job_holding_invitation(conn, args.client_id, invitation_id))
+    if already and not new_invitation and not _release_granted(args.contact_id):
         first = already[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
                  or "already marked complete")
@@ -1450,16 +1665,27 @@ def cmd_create(conn, args):
     ts = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # Re-check the invitation inside the write lock so two concurrent
+        # creates holding the same invitation cannot both pass the read above.
+        if (args.mode == "interview_style_podcast" and invitation_id
+                and not _release_granted(args.contact_id)):
+            holder = _job_holding_invitation(conn, args.client_id, invitation_id)
+            if holder:
+                raise WriterRefused(
+                    "create refused: invitation '%s' is already held by job %s "
+                    "for client '%s'; one invitation is one episode."
+                    % (invitation_id, holder, args.client_id)
+                )
         conn.execute(
             "INSERT INTO podcast_jobs ("
             "job_id, client_id, location_id, contact_id, submission_fingerprint, "
-            "mode, style, show_name, host_name, "
+            "invitation_id, product, mode, style, show_name, host_name, "
             "submitter_first_name, submitter_last_name, submitter_email, submitter_phone, "
             "status, created_at, updated_at) "
-            "VALUES (?,?,?,?,?, ?,?,?,?, ?,?,?,?, 'received', ?, ?)",
+            "VALUES (?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, 'received', ?, ?)",
             (
                 job_id, args.client_id, args.location_id, args.contact_id, fingerprint,
-                args.mode, args.style, args.show_name, args.host_name,
+                invitation_id, args.product, args.mode, args.style, args.show_name, args.host_name,
                 args.first_name, args.last_name, args.email, args.phone,
                 ts, ts,
             ),
@@ -1499,14 +1725,15 @@ def cmd_create(conn, args):
         _touch(conn, job_id)
         _emit(args, {"job_id": job_id, "status": "duplicate", "fingerprint": fingerprint})
         row = _load_job(conn, job_id)
-        _board_mirror_create(job_id, row["client_id"], row["show_name"])
+        _board_mirror_create(row)
         return
     except Exception:
         conn.execute("ROLLBACK")
         raise
 
     _emit(args, {"job_id": job_id, "status": "received", "fingerprint": fingerprint})
-    _board_mirror_create(job_id, args.client_id, args.show_name)
+    row = _load_job(conn, job_id)
+    _board_mirror_create(row)
 
 
 def cmd_advance(conn, args):
@@ -1522,6 +1749,11 @@ def cmd_advance(conn, args):
         raise UsageError("use `fail` to mark a job failed")
     if row["status"] == "queued_credit_out":
         raise UsageError("use `resume` to bring a held job back to its resume_stage")
+    if row["hold_reason"]:
+        raise UsageError(
+            f"job is held with publish reason {row['hold_reason']}; release it with "
+            f"`resume --job-id` after operator reconciliation"
+        )
 
     # Required-outputs gate (preset/mode-aware): a producing stage may not be left
     # until its deliverable artifact(s) are recorded, unless explicitly waived.
@@ -1687,6 +1919,11 @@ def cmd_output(conn, args):
         conn.execute("ROLLBACK")
         raise
     _emit(args, {"job_id": args.job_id, "field": field, "set": True})
+    # The card lands with a placeholder at create; the first save of the real
+    # episode title replaces it. Later title edits leave the card alone.
+    if (field == "episode_title" and not (row["episode_title"] or "").strip()
+            and (value or "").strip()):
+        _board_mirror_title(args.job_id, value, row["client_id"], row["show_name"])
 
 
 _RECEIPT_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -1858,9 +2095,94 @@ def _coerce(value: str, kind: str):
     return str(value)
 
 
+def _hold_for_publish_reason(conn, row, args, reason):
+    """Hold ONE job for a publish reason without touching the credit-out queue.
+
+    The job moves to the existing holding status blocked_standing with the exact
+    reason in hold_reason and the stage to return to in resume_stage. It is a
+    durable, non-runnable hold: the step driver never advances a blocked job,
+    advance refuses while the hold is set, no queue field is written, there is
+    no deadline and no service, and nothing auto resumes it. Repeating the same
+    reason is an idempotent no-op; a different reason or a different existing
+    hold is refused, never silently replaced.
+    """
+    if reason not in PUBLISH_HOLD_REASONS:
+        raise UsageError(
+            f"unknown hold reason '{reason}'; allowed: {', '.join(PUBLISH_HOLD_REASONS)}")
+    job_id = args.job_id
+    held_from = row["status"]
+    existing_reason = row["hold_reason"]
+    if held_from == "blocked_standing" and existing_reason:
+        if existing_reason == reason:
+            _emit(args, {"job_id": job_id, "held": True, "reason": reason,
+                         "resume_stage": row["resume_stage"],
+                         "disposition": "already_held"})
+            return
+        raise TransitionError(
+            f"job {job_id} is already held with publish reason {existing_reason}; "
+            f"refusing to replace it with {reason}")
+    if held_from == "queued_credit_out":
+        raise TransitionError(f"job {job_id} is already held on the credit-out queue")
+    if held_from == "blocked_standing":
+        raise TransitionError(f"job {job_id} is already blocked standing")
+    if held_from in TERMINAL_STATES or held_from not in FORWARD_ORDER:
+        raise TransitionError(
+            f"job {job_id} status '{held_from}' cannot take a publish hold")
+
+    now_text = iso(now_utc())
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        fresh = _load_job(conn, job_id)
+        already = (fresh["status"] == "blocked_standing"
+                   and fresh["hold_reason"] == reason)
+        if not already:
+            if fresh["status"] != held_from or fresh["hold_reason"] is not None:
+                raise TransitionError(
+                    f"job {job_id} changed while the publish hold was being recorded")
+            conn.execute(
+                "UPDATE podcast_jobs SET status = 'blocked_standing', hold_reason = ?, "
+                "resume_stage = ?, updated_at = ? WHERE job_id = ?",
+                (reason, held_from, now_text, job_id),
+            )
+            _append_event(conn, job_id, held_from, "blocked_standing",
+                          f"publish hold recorded: reason={reason}; resume_stage={held_from}")
+            # Same ledger lockstep as every other transition: a broken linkage
+            # rolls the hold back and never reports held.
+            ledger_sync = _sync_ledger(job_id, "blocked_standing", fresh["queue_state"])
+            if ledger_sync == "broken":
+                raise LedgerLinkageError(
+                    f"the publish hold for {job_id} was rolled back because its "
+                    f"intake-ledger record could not be resolved or written. Repair "
+                    f"the job index / ledger, then re-run."
+                )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, {"job_id": job_id, "held": True, "reason": reason,
+                 "resume_stage": fresh["resume_stage"] if already else held_from,
+                 "disposition": "already_held" if already else "held"})
+    if not already:
+        _board_mirror_publish_hold(row, reason)
+
+
 def cmd_hold(conn, args):
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
+    service = getattr(args, "service", None)
+    reason = getattr(args, "reason", None)
+    if bool(service) == bool(reason):
+        raise UsageError("hold needs exactly one of --service or --reason")
+    if reason is not None:
+        if getattr(args, "partial_state_file", None):
+            raise UsageError("--partial-state-file is only valid with --service")
+        _hold_for_publish_reason(conn, row, args, reason)
+        return
+    if row["hold_reason"]:
+        raise TransitionError(
+            f"job is held with publish reason {row['hold_reason']}; release requires "
+            f"explicit operator reconciliation with `resume --job-id` first"
+        )
     if args.service not in QUEUE_SERVICES:
         raise UsageError(f"unknown service '{args.service}'; allowed: {', '.join(sorted(QUEUE_SERVICES))}")
     check_transition(row, "queued_credit_out")
@@ -1903,9 +2225,63 @@ def cmd_hold(conn, args):
     _board_mirror_advance(row, "queued_credit_out")
 
 
+def _release_publish_hold(conn, row, args):
+    """Explicit operator release of a publish reason hold.
+
+    Restores the job to the stage it was held from. A publish_outcome_unknown
+    hold also requires the operator reconciliation token naming THIS job
+    (PODCAST_OPERATOR_RECONCILE), so an uncertain publish is never resumed
+    silently: a person checks the channel for the episode first.
+    """
+    job_id = row["job_id"]
+    reason = row["hold_reason"]
+    target = row["resume_stage"]
+    if not target:
+        raise TransitionError("held job has no resume_stage recorded")
+    if target in TERMINAL_STATES or target not in FORWARD_ORDER:
+        raise TransitionError(f"held job resume_stage '{target}' is not a forward stage")
+    if reason == "publish_outcome_unknown" and not _release_granted(
+            job_id, OPERATOR_RECONCILE_ENV):
+        raise WriterRefused(
+            "publish_outcome_unknown hold for %s requires explicit operator "
+            "reconciliation: check the channel for the episode first, then release "
+            "THIS job with %s=%s" % (job_id, OPERATOR_RECONCILE_ENV, job_id)
+        )
+    overridden = assert_release_gates(conn, job_id, row, target)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE podcast_jobs SET status = ?, hold_reason = NULL, updated_at = ? "
+            "WHERE job_id = ?",
+            (target, iso(now_utc()), job_id),
+        )
+        _append_event(conn, job_id, "blocked_standing", target,
+                      "publish hold released: reason=%s; resumed to %s" % (reason, target))
+        for finding in overridden:
+            _append_event(conn, job_id, "blocked_standing", target,
+                          "release gate OVERRIDDEN via %s: %s"
+                          % (OPERATOR_RELEASE_ENV, finding))
+        ledger_sync = _sync_ledger(job_id, target, row["queue_state"])
+        if ledger_sync == "broken":
+            raise LedgerLinkageError(
+                f"the release for {job_id} was rolled back because its intake-ledger "
+                f"record could not be resolved or written. Repair the job index / "
+                f"ledger, then re-run."
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, {"job_id": job_id, "resumed_to": target, "released_reason": reason})
+    _board_mirror_advance(row, target)
+
+
 def cmd_resume(conn, args):
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
+    if row["status"] == "blocked_standing" and row["hold_reason"]:
+        _release_publish_hold(conn, row, args)
+        return
     if row["status"] != "queued_credit_out":
         raise UsageError(f"job is not held (status={row['status']})")
     target = row["resume_stage"]
@@ -1953,7 +2329,7 @@ def cmd_fail(conn, args):
     try:
         conn.execute(
             "UPDATE podcast_jobs SET status = 'failed', failed_step = ?, last_error = ?, "
-            "updated_at = ? WHERE job_id = ?",
+            "hold_reason = NULL, updated_at = ? WHERE job_id = ?",
             (redact(args.step), redact(args.error), iso(now_utc()), args.job_id),
         )
         _append_event(conn, args.job_id, frm, "failed", f"failed at step: {args.step}")
@@ -2167,6 +2543,833 @@ def _token_list(conn, args):
         })
     _emit(args, {"client_id": args.client_id, "tokens": out})
 
+# --- F22: Podcast Duo and Roundtable subcommands -----------------------------
+
+def _load_speaker(conn, speaker_id):
+    row = conn.execute(
+        "SELECT * FROM podcast_speakers WHERE speaker_id = ?", (speaker_id,)).fetchone()
+    if row is None:
+        raise UsageError(f"no such speaker_id: {speaker_id}")
+    return row
+
+
+def _load_invitation(conn, invitation_id):
+    row = conn.execute(
+        "SELECT * FROM podcast_invitations WHERE invitation_id = ?", (invitation_id,)).fetchone()
+    if row is None:
+        raise UsageError(f"no such invitation_id: {invitation_id}")
+    return row
+
+
+def _load_permission(conn, permission_id):
+    row = conn.execute(
+        "SELECT * FROM podcast_voice_permissions WHERE permission_id = ?",
+        (permission_id,)).fetchone()
+    if row is None:
+        raise UsageError(f"no such permission_id: {permission_id}")
+    return row
+
+
+def _load_sample(conn, sample_id):
+    row = conn.execute(
+        "SELECT * FROM podcast_voice_samples WHERE sample_id = ?", (sample_id,)).fetchone()
+    if row is None:
+        raise UsageError(f"no such sample_id: {sample_id}")
+    return row
+
+
+def _load_group(conn, group_id):
+    row = conn.execute(
+        "SELECT * FROM podcast_groups WHERE group_id = ?", (group_id,)).fetchone()
+    if row is None:
+        raise UsageError(f"no such group_id: {group_id}")
+    return row
+
+
+# --- speaker: cast rows (speaker 0 is always the host) ----------------------
+
+_SPEAKER_SET_FIELDS = (
+    "contact_id", "speaker_index", "display_name", "pronunciation_hint",
+    "sample_id", "answers_state", "sample_state", "included",
+)
+
+
+def cmd_speaker(conn, args):
+    if args.speaker_action == "add":
+        _speaker_add(conn, args)
+    elif args.speaker_action == "set":
+        _speaker_set(conn, args)
+    elif args.speaker_action == "list":
+        _speaker_list(conn, args)
+    else:
+        raise UsageError("speaker action must be add | set | list")
+
+
+def _speaker_add(conn, args):
+    if not args.job_id:
+        raise UsageError("speaker add requires --job-id")
+    if not args.role:
+        raise UsageError("speaker add requires --role host or guest")
+    _load_job(conn, args.job_id)
+    if args.speaker_index is not None:
+        idx = args.speaker_index
+    elif args.role == "host":
+        idx = 0
+    else:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(speaker_index), 0) AS m FROM podcast_speakers WHERE job_id = ?",
+            (args.job_id,),
+        ).fetchone()
+        idx = int(row["m"]) + 1 if int(row["m"]) >= 1 else 1
+    ts = iso(now_utc())
+    speaker_id = new_speaker_id()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO podcast_speakers ("
+            "speaker_id, job_id, contact_id, speaker_index, role, display_name, "
+            "pronunciation_hint, sample_id, answers_state, sample_state, included, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                speaker_id, args.job_id, _blank_to_none(args.contact_id), idx, args.role,
+                _blank_to_none(args.display_name), _blank_to_none(args.pronunciation_hint),
+                _blank_to_none(args.sample_id),
+                args.answers_state or "none", args.sample_state or "none",
+                1 if args.included is None else args.included,
+                ts, ts,
+            ),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_speaker(conn, speaker_id)))
+
+
+def _speaker_set(conn, args):
+    if not args.speaker_id:
+        raise UsageError("speaker set requires --speaker-id")
+    _load_speaker(conn, args.speaker_id)
+    sets, vals = [], []
+    for field in _SPEAKER_SET_FIELDS:
+        value = getattr(args, field)
+        if value is None:
+            continue
+        if field in ("contact_id", "display_name", "pronunciation_hint", "sample_id"):
+            value = _blank_to_none(value)
+        sets.append(f"{field} = ?")
+        vals.append(value)
+    sets.append("updated_at = ?")
+    vals.append(iso(now_utc()))
+    vals.append(args.speaker_id)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            f"UPDATE podcast_speakers SET {', '.join(sets)} WHERE speaker_id = ?", vals)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_speaker(conn, args.speaker_id)))
+
+
+def _speaker_list(conn, args):
+    if not args.job_id:
+        raise UsageError("speaker list requires --job-id")
+    rows = conn.execute(
+        "SELECT * FROM podcast_speakers WHERE job_id = ? ORDER BY speaker_index, speaker_id",
+        (args.job_id,),
+    ).fetchall()
+    _emit(args, {"job_id": args.job_id, "speakers": [dict(r) for r in rows]})
+
+
+# --- gate: pause a job while it waits on a person ---------------------------
+
+def cmd_gate(conn, args):
+    if args.gate_action == "set":
+        if not args.job_id or not args.gate:
+            raise UsageError("gate set requires --job-id and --gate")
+        _load_job(conn, args.job_id)
+        new_gate = args.gate
+    elif args.gate_action == "clear":
+        if not args.job_id:
+            raise UsageError("gate clear requires --job-id")
+        _load_job(conn, args.job_id)
+        new_gate = "none"
+    else:
+        raise UsageError("gate action must be set | clear")
+    ts = iso(now_utc())
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE podcast_jobs SET gate = ?, updated_at = ? WHERE job_id = ?",
+            (new_gate, ts, args.job_id),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, {"job_id": args.job_id, "gate": new_gate, "updated_at": ts})
+
+
+# --- invitation: private guest links (hash-only token storage) --------------
+
+_INVITATION_SET_FIELDS = (
+    "contact_id", "show_name", "product", "purpose", "state",
+    "question_set_version", "reminder_count", "last_sent_at", "token_expires_at",
+)
+
+
+def cmd_invitation(conn, args):
+    if args.invitation_action == "create":
+        _invitation_create(conn, args)
+    elif args.invitation_action == "set":
+        _invitation_set(conn, args)
+    elif args.invitation_action == "get":
+        _invitation_get(conn, args)
+    elif args.invitation_action == "replace":
+        _invitation_replace(conn, args)
+    else:
+        raise UsageError("invitation action must be create | set | get | replace")
+
+
+def _new_link_token() -> tuple:
+    """Mint one raw link token and its sha256. The raw value is never stored."""
+    raw = secrets.token_urlsafe(32)
+    return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _invitation_create(conn, args):
+    if not args.job_id or not args.contact_id:
+        raise UsageError("invitation create requires --job-id and --contact-id")
+    job = _load_job(conn, args.job_id)
+    purpose = args.purpose or "interview"
+    show_name = args.show_name or job["show_name"]
+    product = args.product or job["product"] or "basic"
+    link_days = int(voice_rules()["private_link_valid_days"])
+    now = now_utc()
+    ts = iso(now)
+    expires = iso(now + timedelta(days=link_days))
+    raw, token_hash = _new_link_token()
+    invitation_id = new_invitation_id()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO podcast_invitations ("
+            "invitation_id, job_id, contact_id, show_name, product, purpose, token_hash, "
+            "token_expires_at, state, question_set_version, reminder_count, last_sent_at, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (invitation_id, args.job_id, args.contact_id, show_name, product, purpose,
+             token_hash, expires, "created", _blank_to_none(args.question_set_version),
+             0, None, ts, ts),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = dict(_load_invitation(conn, invitation_id))
+    # SHOW-ONCE (same contract as `token mint`): the raw link token is printed
+    # once here and is never stored, logged or recoverable.
+    out["raw_token_shown_once"] = raw
+    out["notice"] = "store this now; it is never shown again and is not recoverable"
+    _emit(args, out)
+
+
+def _invitation_set(conn, args):
+    if not args.invitation_id:
+        raise UsageError("invitation set requires --invitation-id")
+    _load_invitation(conn, args.invitation_id)
+    sets, vals = [], []
+    for field in _INVITATION_SET_FIELDS:
+        value = getattr(args, field)
+        if value is None:
+            continue
+        if field in ("show_name", "question_set_version", "last_sent_at", "token_expires_at"):
+            value = _blank_to_none(value)
+        if field == "reminder_count" and value < 0:
+            raise UsageError("reminder_count cannot be negative")
+        sets.append(f"{field} = ?")
+        vals.append(value)
+    sets.append("updated_at = ?")
+    vals.append(iso(now_utc()))
+    vals.append(args.invitation_id)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            f"UPDATE podcast_invitations SET {', '.join(sets)} WHERE invitation_id = ?", vals)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_invitation(conn, args.invitation_id)))
+
+
+def _invitation_get(conn, args):
+    if not args.invitation_id:
+        raise UsageError("invitation get requires --invitation-id")
+    _emit(args, dict(_load_invitation(conn, args.invitation_id)))
+
+
+def _invitation_replace(conn, args):
+    # The old row keeps its token_hash and is marked `replaced`, so the old link
+    # is refused as replaced. A new invitation row carries the fresh link token
+    # for the same job, contact, show, product, purpose and question set version.
+    # The guest's progress rows (job, speakers, samples, permissions) are never
+    # touched by a replace.
+    if not args.invitation_id:
+        raise UsageError("invitation replace requires --invitation-id")
+    old = _load_invitation(conn, args.invitation_id)
+    link_days = int(voice_rules()["private_link_valid_days"])
+    now = now_utc()
+    ts = iso(now)
+    expires = iso(now + timedelta(days=link_days))
+    raw, token_hash = _new_link_token()
+    invitation_id = new_invitation_id()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE podcast_invitations SET state = 'replaced', updated_at = ? "
+            "WHERE invitation_id = ?",
+            (ts, old["invitation_id"]),
+        )
+        conn.execute(
+            "INSERT INTO podcast_invitations ("
+            "invitation_id, job_id, contact_id, show_name, product, purpose, token_hash, "
+            "token_expires_at, state, question_set_version, reminder_count, last_sent_at, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (invitation_id, old["job_id"], old["contact_id"], old["show_name"], old["product"],
+             old["purpose"], token_hash, expires, "created", old["question_set_version"],
+             0, None, ts, ts),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = dict(_load_invitation(conn, invitation_id))
+    out["replaced_invitation_id"] = old["invitation_id"]
+    out["raw_token_shown_once"] = raw
+    out["notice"] = "store this now; it is never shown again and is not recoverable"
+    _emit(args, out)
+
+
+# --- permission: one permission per guest per show, limit in voice-rules ----
+
+def _permission_counts(conn, permission_id) -> dict:
+    perm = _load_permission(conn, permission_id)
+    row = conn.execute(
+        "SELECT "
+        "COALESCE(SUM(CASE WHEN state = 'used' THEN 1 ELSE 0 END), 0) AS used, "
+        "COALESCE(SUM(CASE WHEN state = 'reserved' THEN 1 ELSE 0 END), 0) AS reserved "
+        "FROM podcast_permission_uses WHERE permission_id = ?",
+        (permission_id,),
+    ).fetchone()
+    used = int(row["used"])
+    reserved = int(row["reserved"])
+    max_episodes = int(perm["max_episodes"])
+    return {
+        "used": used,
+        "reserved": reserved,
+        "available": max(0, max_episodes - used - reserved),
+        "max_episodes": max_episodes,
+        "permission_state": perm["state"],
+    }
+
+
+def cmd_permission(conn, args):
+    if args.permission_action == "grant":
+        _permission_grant(conn, args)
+    elif args.permission_action == "reserve":
+        _permission_reserve(conn, args)
+    elif args.permission_action == "use":
+        _permission_use(conn, args)
+    elif args.permission_action == "release":
+        _permission_release(conn, args)
+    elif args.permission_action == "revoke":
+        _permission_revoke(conn, args)
+    elif args.permission_action == "show":
+        _permission_show(conn, args)
+    else:
+        raise UsageError(
+            "permission action must be grant | reserve | use | release | revoke | show")
+
+
+def _permission_grant(conn, args):
+    for flag, value in (("--client-id", args.client_id), ("--show-name", args.show_name),
+                        ("--contact-id", args.contact_id),
+                        ("--wording-version", args.wording_version), ("--scope", args.scope)):
+        if not value:
+            raise UsageError(f"permission grant requires {flag}")
+    max_episodes = int(voice_rules()["permission_max_episodes"])
+    ts = iso(now_utc())
+    permission_id = None
+    created = False
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        existing = conn.execute(
+            "SELECT * FROM podcast_voice_permissions "
+            "WHERE client_id = ? AND show_name = ? AND contact_id = ?",
+            (args.client_id, args.show_name, args.contact_id),
+        ).fetchone()
+        if existing is not None:
+            permission_id = existing["permission_id"]
+        else:
+            permission_id = new_permission_id()
+            conn.execute(
+                "INSERT INTO podcast_voice_permissions ("
+                "permission_id, client_id, show_name, contact_id, wording_version, "
+                "granted_at, scope, max_episodes, state, revoked_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (permission_id, args.client_id, args.show_name, args.contact_id,
+                 args.wording_version, ts, args.scope, max_episodes, "active", None),
+            )
+            created = True
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = dict(_load_permission(conn, permission_id))
+    out["created"] = created
+    _emit(args, out)
+
+
+def _permission_reserve(conn, args):
+    if not args.permission_id or not args.job_id:
+        raise UsageError("permission reserve requires --permission-id and --job-id")
+    _load_job(conn, args.job_id)
+    ts = iso(now_utc())
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        perm = conn.execute(
+            "SELECT * FROM podcast_voice_permissions WHERE permission_id = ?",
+            (args.permission_id,)).fetchone()
+        if perm is None:
+            raise UsageError(f"no such permission_id: {args.permission_id}")
+        if perm["state"] == "revoked":
+            raise WriterRefused(
+                "permission %s is revoked; reserve refused" % args.permission_id)
+        use_row = conn.execute(
+            "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
+            (args.permission_id, args.job_id),
+        ).fetchone()
+        # One row per permission and job: a retry or re-render of the same job
+        # reuses its existing row and never passes the limit twice.
+        if use_row is None:
+            if perm["state"] != "active":
+                raise WriterRefused(
+                    "permission %s is %s; reserve refused"
+                    % (args.permission_id, perm["state"]))
+            counts = conn.execute(
+                "SELECT "
+                "COALESCE(SUM(CASE WHEN state = 'used' THEN 1 ELSE 0 END), 0) AS used, "
+                "COALESCE(SUM(CASE WHEN state = 'reserved' THEN 1 ELSE 0 END), 0) AS reserved "
+                "FROM podcast_permission_uses WHERE permission_id = ?",
+                (args.permission_id,),
+            ).fetchone()
+            used = int(counts["used"])
+            reserved = int(counts["reserved"])
+            max_episodes = int(perm["max_episodes"])
+            if used + reserved >= max_episodes:
+                raise WriterRefused(
+                    "permission %s has no episodes left: %d used + %d reserved of %d"
+                    % (args.permission_id, used, reserved, max_episodes))
+            sample = conn.execute(
+                "SELECT sample_id FROM podcast_voice_samples "
+                "WHERE permission_id = ? AND state = 'stored' "
+                "AND (expires_at IS NULL OR expires_at > ?) "
+                "ORDER BY uploaded_at DESC, sample_id DESC LIMIT 1",
+                (args.permission_id, ts),
+            ).fetchone()
+            if sample is None:
+                raise WriterRefused(
+                    "permission %s has no stored sample that has not expired; reserve refused"
+                    % args.permission_id)
+            use_id = new_use_id()
+            conn.execute(
+                "INSERT INTO podcast_permission_uses (use_id, permission_id, job_id, state, at) "
+                "VALUES (?,?,?,?,?)",
+                (use_id, args.permission_id, args.job_id, "reserved", ts),
+            )
+            use_row = conn.execute(
+                "SELECT * FROM podcast_permission_uses WHERE use_id = ?", (use_id,)).fetchone()
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = dict(use_row)
+    out.update(_permission_counts(conn, args.permission_id))
+    _emit(args, out)
+
+
+def _permission_use(conn, args):
+    if not args.permission_id or not args.job_id:
+        raise UsageError("permission use requires --permission-id and --job-id")
+    ts = iso(now_utc())
+    changed = False
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        perm = conn.execute(
+            "SELECT * FROM podcast_voice_permissions WHERE permission_id = ?",
+            (args.permission_id,)).fetchone()
+        if perm is None:
+            raise UsageError(f"no such permission_id: {args.permission_id}")
+        if perm["state"] == "revoked":
+            raise WriterRefused("permission %s is revoked; use refused" % args.permission_id)
+        use_row = conn.execute(
+            "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
+            (args.permission_id, args.job_id),
+        ).fetchone()
+        if use_row is None:
+            raise UsageError(
+                "no reserved row for permission %s and job %s; run permission reserve first"
+                % (args.permission_id, args.job_id))
+        if use_row["state"] == "reserved":
+            conn.execute(
+                "UPDATE podcast_permission_uses SET state = 'used', at = ? WHERE use_id = ?",
+                (ts, use_row["use_id"]),
+            )
+            changed = True
+        used_now = int(conn.execute(
+            "SELECT COUNT(*) AS n FROM podcast_permission_uses "
+            "WHERE permission_id = ? AND state = 'used'",
+            (args.permission_id,),
+        ).fetchone()["n"])
+        if used_now >= int(perm["max_episodes"]) and perm["state"] == "active":
+            conn.execute(
+                "UPDATE podcast_voice_permissions SET state = 'used_up' WHERE permission_id = ?",
+                (args.permission_id,),
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    use_row = conn.execute(
+        "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
+        (args.permission_id, args.job_id),
+    ).fetchone()
+    out = dict(use_row)
+    out["changed"] = changed
+    out.update(_permission_counts(conn, args.permission_id))
+    _emit(args, out)
+
+
+def _permission_release(conn, args):
+    if not args.permission_id or not args.job_id:
+        raise UsageError("permission release requires --permission-id and --job-id")
+    released = 0
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        perm = conn.execute(
+            "SELECT * FROM podcast_voice_permissions WHERE permission_id = ?",
+            (args.permission_id,)).fetchone()
+        if perm is None:
+            raise UsageError(f"no such permission_id: {args.permission_id}")
+        use_row = conn.execute(
+            "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
+            (args.permission_id, args.job_id),
+        ).fetchone()
+        if use_row is not None:
+            if use_row["state"] != "reserved":
+                raise WriterRefused(
+                    "permission use for job %s is already used and cannot be released"
+                    % args.job_id)
+            conn.execute(
+                "DELETE FROM podcast_permission_uses WHERE use_id = ?", (use_row["use_id"],))
+            released = 1
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = {"permission_id": args.permission_id, "job_id": args.job_id, "released": released}
+    out.update(_permission_counts(conn, args.permission_id))
+    _emit(args, out)
+
+
+def _permission_revoke(conn, args):
+    if not args.permission_id:
+        raise UsageError("permission revoke requires --permission-id")
+    ts = iso(now_utc())
+    changed = False
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        perm = conn.execute(
+            "SELECT * FROM podcast_voice_permissions WHERE permission_id = ?",
+            (args.permission_id,)).fetchone()
+        if perm is None:
+            raise UsageError(f"no such permission_id: {args.permission_id}")
+        if perm["state"] != "revoked":
+            conn.execute(
+                "UPDATE podcast_voice_permissions SET state = 'revoked', revoked_at = ? "
+                "WHERE permission_id = ?",
+                (ts, args.permission_id),
+            )
+            changed = True
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    out = dict(_load_permission(conn, args.permission_id))
+    out["changed"] = changed
+    _emit(args, out)
+
+
+def _permission_show(conn, args):
+    if not args.permission_id:
+        raise UsageError("permission show requires --permission-id")
+    counts = _permission_counts(conn, args.permission_id)
+    line = "%d of %d used · %d reserved · %d available" % (
+        counts["used"], counts["max_episodes"], counts["reserved"], counts["available"])
+    sys.stdout.write(line + "\n")
+
+
+# --- sample: guest voice recordings and their deletion dates ----------------
+
+def cmd_sample(conn, args):
+    if args.sample_action == "add":
+        _sample_add(conn, args)
+    elif args.sample_action == "set":
+        _sample_set(conn, args)
+    elif args.sample_action == "list":
+        _sample_list(conn, args)
+    elif args.sample_action == "due":
+        _sample_due(conn, args)
+    else:
+        raise UsageError("sample action must be add | set | list | due")
+
+
+def _sample_add(conn, args):
+    if not args.permission_id:
+        raise UsageError("sample add requires --permission-id")
+    perm = _load_permission(conn, args.permission_id)
+    now = now_utc()
+    uploaded_at = now if not args.uploaded_at else parse_iso(args.uploaded_at)
+    if uploaded_at is None:
+        raise UsageError("sample add --uploaded-at is not a valid UTC timestamp")
+    # A new sample expires after the never-published keep window unless an
+    # episode is published first; the number comes from voice-rules.json.
+    keep_days = int(voice_rules()["sample_keep_never_published_days"])
+    expires_at = iso(uploaded_at + timedelta(days=keep_days))
+    state = args.state or "pending_upload"
+    contact_id = args.contact_id or perm["contact_id"]
+    sample_id = new_sample_id()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO podcast_voice_samples ("
+            "sample_id, permission_id, contact_id, store, file_ref, transcript, sha256, "
+            "size_bytes, seconds, uploaded_at, first_published_at, expires_at, state, "
+            "delete_due_at, deleted_at, delete_proof) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sample_id, args.permission_id, contact_id, _blank_to_none(args.store),
+             _blank_to_none(args.file_ref), args.transcript, _blank_to_none(args.sha256),
+             args.size_bytes, args.seconds, iso(uploaded_at), None, expires_at, state,
+             None, None, None),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_sample(conn, sample_id)))
+
+
+_SAMPLE_SET_FIELDS = (
+    "store", "file_ref", "transcript", "sha256", "size_bytes", "seconds",
+    "state", "delete_due_at", "deleted_at", "delete_proof",
+)
+
+
+def _sample_set(conn, args):
+    if not args.sample_id:
+        raise UsageError("sample set requires --sample-id")
+    row = _load_sample(conn, args.sample_id)
+    sets, vals = [], []
+    for field in _SAMPLE_SET_FIELDS:
+        value = getattr(args, field)
+        if value is None:
+            continue
+        if field in ("store", "file_ref", "transcript", "sha256", "delete_due_at",
+                     "deleted_at", "delete_proof"):
+            value = _blank_to_none(value)
+        sets.append(f"{field} = ?")
+        vals.append(value)
+    # Sample dates (F22 step 14): first publish sets first_published_at ONCE and
+    # moves expires_at to the first-publish keep window from voice-rules.json;
+    # afterwards that date is never moved later by a later episode or call.
+    keep_days = int(voice_rules()["sample_keep_after_first_publish_days"])
+    if args.first_published_at:
+        fp = parse_iso(args.first_published_at)
+        if fp is None:
+            raise UsageError("--first-published-at is not a valid UTC timestamp")
+        if not row["first_published_at"]:
+            sets.append("first_published_at = ?")
+            vals.append(iso(fp))
+            sets.append("expires_at = ?")
+            vals.append(iso(fp + timedelta(days=keep_days)))
+    elif args.expires_at:
+        exp = parse_iso(args.expires_at)
+        if exp is None:
+            raise UsageError("--expires-at is not a valid UTC timestamp")
+        if row["expires_at"]:
+            cur = parse_iso(row["expires_at"])
+            if cur is not None and exp > cur:
+                raise WriterRefused(
+                    "sample %s expires_at never moves later (%s to %s)"
+                    % (args.sample_id, row["expires_at"], iso(exp)))
+        sets.append("expires_at = ?")
+        vals.append(iso(exp))
+    if not sets:
+        if args.first_published_at and row["first_published_at"]:
+            _emit(args, dict(row))
+            return
+        raise UsageError("sample set needs at least one field to change")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            f"UPDATE podcast_voice_samples SET {', '.join(sets)} WHERE sample_id = ?",
+            vals + [args.sample_id],
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_sample(conn, args.sample_id)))
+
+
+def _sample_list(conn, args):
+    clauses, vals = [], []
+    if args.permission_id:
+        clauses.append("permission_id = ?")
+        vals.append(args.permission_id)
+    if args.contact_id:
+        clauses.append("contact_id = ?")
+        vals.append(args.contact_id)
+    if args.state:
+        clauses.append("state = ?")
+        vals.append(args.state)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = conn.execute(
+        "SELECT * FROM podcast_voice_samples" + where + " ORDER BY uploaded_at, sample_id",
+        vals,
+    ).fetchall()
+    _emit(args, {"samples": [dict(r) for r in rows]})
+
+
+def _sample_due(conn, args):
+    ts = iso(now_utc())
+    rows = conn.execute(
+        "SELECT * FROM podcast_voice_samples WHERE state != 'deleted' AND ("
+        "(expires_at IS NOT NULL AND expires_at <= ?) OR "
+        "(delete_due_at IS NOT NULL AND delete_due_at <= ?)) "
+        "ORDER BY COALESCE(delete_due_at, expires_at), sample_id",
+        (ts, ts),
+    ).fetchall()
+    _emit(args, {"now": ts, "samples": [dict(r) for r in rows]})
+
+
+# --- group: Roundtable group records ----------------------------------------
+
+def cmd_group(conn, args):
+    if args.group_action == "create":
+        _group_create(conn, args)
+    elif args.group_action == "set":
+        _group_set(conn, args)
+    elif args.group_action == "get":
+        _group_get(conn, args)
+    else:
+        raise UsageError("group action must be create | set | get")
+
+
+def _group_create(conn, args):
+    if not args.job_id:
+        raise UsageError("group create requires --job-id")
+    _load_job(conn, args.job_id)
+    rules = voice_rules()
+    now = now_utc()
+    ts = iso(now)
+    deadline_at = None
+    if args.deadline_at:
+        deadline_at = parse_iso(args.deadline_at)
+        if deadline_at is None:
+            raise UsageError("--deadline-at is not a valid UTC timestamp")
+    if deadline_at is None:
+        deadline_at = now + timedelta(hours=int(rules["roundtable_deadline_hours"]))
+    min_guests = (args.min_guests if args.min_guests is not None
+                  else int(rules["roundtable_min_guests"]))
+    max_guests = (args.max_guests if args.max_guests is not None
+                  else int(rules["roundtable_max_guests"]))
+    if min_guests < 1 or max_guests < min_guests:
+        raise UsageError("group create needs 1 <= --min-guests <= --max-guests")
+    group_id = new_group_id()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO podcast_groups ("
+            "group_id, job_id, topic, main_question, host_contact_id, deadline_at, "
+            "min_guests, max_guests, state, cast_frozen_at, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (group_id, args.job_id, _blank_to_none(args.topic), args.main_question,
+             _blank_to_none(args.host_contact_id), iso(deadline_at), min_guests,
+             max_guests, "open", None, ts, ts),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_group(conn, group_id)))
+
+
+_GROUP_SET_FIELDS = (
+    "topic", "main_question", "host_contact_id", "deadline_at", "min_guests",
+    "max_guests", "state", "cast_frozen_at",
+)
+
+
+def _group_set(conn, args):
+    if not args.group_id:
+        raise UsageError("group set requires --group-id")
+    _load_group(conn, args.group_id)
+    sets, vals = [], []
+    for field in _GROUP_SET_FIELDS:
+        value = getattr(args, field)
+        if value is None:
+            continue
+        if field in ("topic", "main_question", "host_contact_id", "deadline_at", "cast_frozen_at"):
+            value = _blank_to_none(value)
+        if field in ("deadline_at", "cast_frozen_at") and value is not None:
+            parsed = parse_iso(value)
+            if parsed is None:
+                raise UsageError(
+                    "--%s is not a valid UTC timestamp" % field.replace("_", "-"))
+            value = iso(parsed)
+        sets.append(f"{field} = ?")
+        vals.append(value)
+    sets.append("updated_at = ?")
+    vals.append(iso(now_utc()))
+    vals.append(args.group_id)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            f"UPDATE podcast_groups SET {', '.join(sets)} WHERE group_id = ?", vals)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, dict(_load_group(conn, args.group_id)))
+
+
+def _group_get(conn, args):
+    if args.group_id:
+        row = _load_group(conn, args.group_id)
+    elif args.job_id:
+        row = conn.execute(
+            "SELECT * FROM podcast_groups WHERE job_id = ? "
+            "ORDER BY created_at DESC, group_id DESC LIMIT 1",
+            (args.job_id,),
+        ).fetchone()
+        if row is None:
+            raise UsageError(f"no group for job_id: {args.job_id}")
+    else:
+        raise UsageError("group get requires --group-id or --job-id")
+    _emit(args, dict(row))
+
 
 # --- read helper (convenience; reads are allowed from anywhere) --------------
 
@@ -2279,10 +3482,28 @@ def cmd_resolve_media_key(conn, args):
 CC_BOARD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cc_board.py")
 
 # Episode title does not exist at create time (podcast_jobs.episode_title is
-# nullable and produced later via `output`); cc_board has no title-update
-# surface, so the card lands with a placeholder and the real title rides the
-# dashboard, not the board.
-CC_BOARD_PLACEHOLDER_TITLE = "Title pending"
+# nullable and produced later via `output`); the card lands with a placeholder
+# that names the show and the format, and patch-title replaces it when the real
+# title is first saved.
+CC_BOARD_PLACEHOLDER_TITLE = "{show_name}, {format}, title coming"
+
+# Format word shown in the placeholder. Interview and Personal come from the
+# mode; Duo and Roundtable come from the product column when a job row has one.
+CC_BOARD_FORMAT_BY_MODE = {
+    "interview_style_podcast": "Interview",
+    "personal_podcast_style": "Personal",
+}
+CC_BOARD_FORMAT_BY_PRODUCT = {"duo": "Duo", "roundtable": "Roundtable"}
+
+
+def _board_placeholder_title(row) -> str:
+    keys = row.keys() if hasattr(row, "keys") else ()
+    product = (row["product"] if "product" in keys else "") or ""
+    fmt = CC_BOARD_FORMAT_BY_PRODUCT.get(str(product).strip().lower())
+    if fmt is None:
+        fmt = CC_BOARD_FORMAT_BY_MODE.get(row["mode"], "Podcast")
+    show_name = (row["show_name"] or "").strip() or "Podcast"
+    return CC_BOARD_PLACEHOLDER_TITLE.format(show_name=show_name, format=fmt)
 
 # Board mirror for statuses that leave the nine-phase forward path. Every
 # failure reason is enumerated (the CC blocked-column gate rejects anything
@@ -2327,17 +3548,42 @@ def _board_patch_phase(job_id: str, phase: str, lane_status: str,
     _board_call(cmd, f"patch-phase {job_id} {phase}/{lane_status}")
 
 
-def _board_mirror_create(job_id: str, client_id: str, show_name: str) -> None:
+def _board_mirror_create(row) -> None:
+    job_id = row["job_id"]
     _board_call(
         [
             "run-begin",
             "--job-id", job_id,
-            "--client-label", client_id or "",
-            "--episode-title", CC_BOARD_PLACEHOLDER_TITLE,
-            "--show-name", show_name or "",
+            "--client-label", row["client_id"] or "",
+            "--episode-title", _board_placeholder_title(row),
+            "--show-name", row["show_name"] or "",
             "--department", "podcast",
         ],
         f"run-begin {job_id}",
+    )
+
+
+def _board_mirror_title(job_id: str, episode_title: str, client_id: str,
+                        show_name: str) -> None:
+    _board_call(
+        [
+            "patch-title",
+            "--job-id", job_id,
+            "--episode-title", episode_title,
+            "--client-label", client_id or "",
+            "--show-name", show_name or "",
+        ],
+        f"patch-title {job_id}",
+    )
+
+
+def _board_mirror_publish_hold(row, reason: str) -> None:
+    """Mirror a publish reason hold as a blocked card awaiting an operator."""
+    _board_call(
+        ["close", "--job-id", row["job_id"], "--status", "blocked",
+         "--reason", "approval", "--blocked-on-human", "operator",
+         "--note", "Podcast episode run held before publishing (%s) - operator reconciliation needed" % reason],
+        f"close blocked publish hold {row['job_id']}",
     )
 
 
@@ -2510,6 +3756,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--job-key", dest="job_key", default=None,
                    help="intake ledger job_key to bridge (keeps ledger in lockstep)")
     c.add_argument("--ledger-dir", dest="ledger_dir", default=None)
+    c.add_argument("--invitation-id", dest="invitation_id", default=None,
+                   help="invitation that authorizes a new episode for a returning guest")
+    c.add_argument("--product", choices=list(PRODUCTS), default="basic",
+                   help="podcast product: basic, duo or roundtable")
     c.set_defaults(func=cmd_create)
 
     a = sub.add_parser("advance", help="advance a job to the next legal status")
@@ -2560,9 +3810,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="UTF-8 JSON evidence file; canonical JSON and SHA-256 are stored")
     ar.set_defaults(func=cmd_artifact)
 
-    h = sub.add_parser("hold", help="hold a job on the credit-out queue")
+    h = sub.add_parser("hold", help="hold a job on the credit-out queue or for a publish reason")
     h.add_argument("--job-id", required=True)
-    h.add_argument("--service", required=True, choices=sorted(QUEUE_SERVICES))
+    hold_mode = h.add_mutually_exclusive_group(required=True)
+    hold_mode.add_argument("--service", choices=sorted(QUEUE_SERVICES))
+    hold_mode.add_argument("--reason", choices=list(PUBLISH_HOLD_REASONS))
     h.add_argument("--partial-state-file", dest="partial_state_file", default=None)
     h.set_defaults(func=cmd_hold)
 
@@ -2598,6 +3850,90 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--reason", default=None)
     t.add_argument("--all", action="store_true", help="revoke all tokens for --client-id")
     t.set_defaults(func=cmd_token)
+
+    spk = sub.add_parser("speaker", help="cast speakers for a job (host and guests)")
+    spk.add_argument("speaker_action", choices=["add", "set", "list"])
+    spk.add_argument("--speaker-id", dest="speaker_id", default=None)
+    spk.add_argument("--job-id", dest="job_id", default=None)
+    spk.add_argument("--contact-id", dest="contact_id", default=None)
+    spk.add_argument("--speaker-index", dest="speaker_index", type=int, default=None)
+    spk.add_argument("--role", choices=list(SPEAKER_ROLES), default=None)
+    spk.add_argument("--display-name", dest="display_name", default=None)
+    spk.add_argument("--pronunciation-hint", dest="pronunciation_hint", default=None)
+    spk.add_argument("--sample-id", dest="sample_id", default=None)
+    spk.add_argument("--answers-state", dest="answers_state",
+                     choices=list(SPEAKER_ANSWERS_STATES), default=None)
+    spk.add_argument("--sample-state", dest="sample_state",
+                     choices=list(SPEAKER_SAMPLE_STATES), default=None)
+    spk.add_argument("--included", type=int, choices=[0, 1], default=None)
+    spk.set_defaults(func=cmd_speaker)
+
+    gt = sub.add_parser("gate", help="set or clear the job's waiting gate")
+    gt.add_argument("gate_action", choices=["set", "clear"])
+    gt.add_argument("--job-id", dest="job_id", default=None)
+    gt.add_argument("--gate", choices=list(GATES), default=None)
+    gt.set_defaults(func=cmd_gate)
+
+    inv = sub.add_parser("invitation", help="guest invitations and private link tokens")
+    inv.add_argument("invitation_action", choices=["create", "set", "get", "replace"])
+    inv.add_argument("--invitation-id", dest="invitation_id", default=None)
+    inv.add_argument("--job-id", dest="job_id", default=None)
+    inv.add_argument("--contact-id", dest="contact_id", default=None)
+    inv.add_argument("--show-name", dest="show_name", default=None)
+    inv.add_argument("--product", choices=list(PRODUCTS), default=None)
+    inv.add_argument("--purpose", choices=list(INVITATION_PURPOSES), default=None)
+    inv.add_argument("--state", choices=list(INVITATION_STATES), default=None)
+    inv.add_argument("--question-set-version", dest="question_set_version", default=None)
+    inv.add_argument("--reminder-count", dest="reminder_count", type=int, default=None)
+    inv.add_argument("--last-sent-at", dest="last_sent_at", default=None)
+    inv.add_argument("--token-expires-at", dest="token_expires_at", default=None)
+    inv.set_defaults(func=cmd_invitation)
+
+    pm = sub.add_parser("permission", help="guest voice permissions and episode use records")
+    pm.add_argument("permission_action",
+                    choices=["grant", "reserve", "use", "release", "revoke", "show"])
+    pm.add_argument("--permission-id", dest="permission_id", default=None)
+    pm.add_argument("--job-id", dest="job_id", default=None)
+    pm.add_argument("--client-id", dest="client_id", default=None)
+    pm.add_argument("--show-name", dest="show_name", default=None)
+    pm.add_argument("--contact-id", dest="contact_id", default=None)
+    pm.add_argument("--wording-version", dest="wording_version", default=None)
+    pm.add_argument("--scope", default=None)
+    pm.set_defaults(func=cmd_permission)
+
+    smp = sub.add_parser("sample", help="guest voice samples and their deletion dates")
+    smp.add_argument("sample_action", choices=["add", "set", "list", "due"])
+    smp.add_argument("--sample-id", dest="sample_id", default=None)
+    smp.add_argument("--permission-id", dest="permission_id", default=None)
+    smp.add_argument("--contact-id", dest="contact_id", default=None)
+    smp.add_argument("--store", default=None)
+    smp.add_argument("--file-ref", dest="file_ref", default=None)
+    smp.add_argument("--transcript", default=None)
+    smp.add_argument("--sha256", default=None)
+    smp.add_argument("--size-bytes", dest="size_bytes", type=int, default=None)
+    smp.add_argument("--seconds", type=float, default=None)
+    smp.add_argument("--uploaded-at", dest="uploaded_at", default=None)
+    smp.add_argument("--first-published-at", dest="first_published_at", default=None)
+    smp.add_argument("--expires-at", dest="expires_at", default=None)
+    smp.add_argument("--state", choices=list(VOICE_SAMPLE_STATES), default=None)
+    smp.add_argument("--delete-due-at", dest="delete_due_at", default=None)
+    smp.add_argument("--deleted-at", dest="deleted_at", default=None)
+    smp.add_argument("--delete-proof", dest="delete_proof", default=None)
+    smp.set_defaults(func=cmd_sample)
+
+    grp = sub.add_parser("group", help="roundtable group records")
+    grp.add_argument("group_action", choices=["create", "set", "get"])
+    grp.add_argument("--group-id", dest="group_id", default=None)
+    grp.add_argument("--job-id", dest="job_id", default=None)
+    grp.add_argument("--topic", default=None)
+    grp.add_argument("--main-question", dest="main_question", default=None)
+    grp.add_argument("--host-contact-id", dest="host_contact_id", default=None)
+    grp.add_argument("--deadline-at", dest="deadline_at", default=None)
+    grp.add_argument("--min-guests", dest="min_guests", type=int, default=None)
+    grp.add_argument("--max-guests", dest="max_guests", type=int, default=None)
+    grp.add_argument("--state", choices=list(GROUP_STATES), default=None)
+    grp.add_argument("--cast-frozen-at", dest="cast_frozen_at", default=None)
+    grp.set_defaults(func=cmd_group)
 
     g = sub.add_parser("get", help="read a job and its events (read-only)")
     g.add_argument("--job-id", required=True)

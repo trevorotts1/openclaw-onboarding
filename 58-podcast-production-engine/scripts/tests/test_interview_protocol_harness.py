@@ -71,7 +71,19 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
     DB = TMP / "state.db"
     log = TMP / "effects.json"
     payload = TMP / "payload.json"
-    payload.write_text(json.dumps({"preset": "interview", "_test": True}), encoding="utf-8")
+    # F41: isolated synthetic destination inputs for the existing successful
+    # Step 15 path only. The show name, channel value, secrets env file and
+    # engine state dir all live inside TMP, so no live value is read or written.
+    fixture_show = "Interview Fixture Show"
+    state_dir = TMP / "engine-state"
+    secrets_env = TMP / "secrets.env"
+    secrets_env.write_text(
+        "PODBEAN_PODCAST_ID_INTERVIEW_FIXTURE_SHOW=fixture-interview-channel\n",
+        encoding="utf-8")
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(state_dir)
+    os.environ["SECRETS_ENV"] = str(secrets_env)
+    payload.write_text(json.dumps({"preset": "interview", "_test": True,
+                                   "show_name": fixture_show}), encoding="utf-8")
     created = data(state("create", "--client-id", "test-client", "--location-id", "test-location",
                          "--contact-id", "test-contact", "--mode", "interview_style_podcast",
                          "--style", "provocative", "--payload-file", str(payload)))

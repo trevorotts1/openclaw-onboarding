@@ -94,6 +94,10 @@ SESSION_DURATION="24h"
 # no downstream code can accidentally pick it up.
 unset CLOUDFLARE_ZONE_ID 2>/dev/null || true
 
+# This script's own directory. Defined here, before any step that uses it,
+# because the models check runs under set -u before the STEP 6 delegates.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # --------------------------------------------------------------------------- #
 # Args and flags
 # --------------------------------------------------------------------------- #
@@ -636,6 +640,21 @@ ensure_secret "PODCAST_INTAKE_HOOK_TOKEN"
 ensure_secret "PODCAST_DASHBOARD_TOKEN"
 
 # --------------------------------------------------------------------------- #
+# STEP 5.4: writing model and judge model (SOP-PODCAST-02 Section 2.11). The
+# engine ships with no model chosen, and no episode can be written until the
+# client's two models are recorded. Read-only check; never fatal here, because
+# the client's answer may arrive after the edge is provisioned. The daily smoke
+# test alerts the founder while either tier is unset.
+# --------------------------------------------------------------------------- #
+if [ "$DRY_RUN" = "1" ]; then
+  ledger_step "models" "DRY-RUN" "would check that the writing model and the judge model are set"
+elif runas python3 "$SCRIPT_DIR/set-podcast-models.py" --check >/dev/null 2>&1; then
+  ledger_step "models" "OK" "writing model and judge model are SET"
+else
+  ledger_step "models" "PENDING" "writing model and judge model are NOT SET; run set-podcast-models.py --content <id> --judge <id> as the node user (SOP-PODCAST-02 Section 2.11)"
+fi
+
+# --------------------------------------------------------------------------- #
 # STEP 5.5: two-show channel capture (SOP-PODCAST-02 Section 2.5; the fleet-wide
 # two-show convention). Every client runs TWO shows under the operator's single
 # Podbean host account, one channel per show: the PERSONAL show (solo episodes,
@@ -809,8 +828,6 @@ provision_roster_rows
 # STEP 6: delegated box-side wiring (owned by sibling slices). Invoke the helper
 # when present; otherwise record PENDING so nothing is silently skipped.
 # --------------------------------------------------------------------------- #
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
 delegate() {
   local label="$1" helper="$2"; shift 2
   if [ "$DRY_RUN" = "1" ]; then ledger_step "$label" "DRY-RUN" "would run $helper"; return 0; fi

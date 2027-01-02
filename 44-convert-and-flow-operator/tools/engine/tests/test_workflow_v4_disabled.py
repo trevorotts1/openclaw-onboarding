@@ -144,7 +144,7 @@ class DisabledByDefault(unittest.TestCase):
     def test_v4_write_rows_are_v4_and_approval_guarded(self) -> None:
         for operation_id in WRITE_IDS:
             row = OPERATIONS[operation_id]
-            self.assertEqual(row.version, "v4", operation_id)
+            self.assertEqual(row.version, "v3", operation_id)
             self.assertTrue(row.write, operation_id)
             self.assertTrue(row.approval_required, operation_id)
             self.assertEqual(row.route_class, "public_direct", operation_id)
@@ -318,8 +318,11 @@ class DisabledByDefault(unittest.TestCase):
             for operation_id, row in OPERATIONS.items()
             if row.version == "v4"
         }
-        expected = {value for value in OPERATION_MAP.values() if value is not None}
-        self.assertEqual(v4_rows, expected)
+        self.assertEqual(v4_rows, set())
+        read_version = OPERATIONS["workflows.definition.read"].version
+        self.assertEqual(read_version, "v3")
+        for operation_id in {value for value in OPERATION_MAP.values() if value is not None}:
+            self.assertEqual(OPERATIONS[operation_id].version, read_version, operation_id)
 
     def test_operation_map_writes_are_exactly_the_four_frozen_keys(self) -> None:
         mapped_writes = {

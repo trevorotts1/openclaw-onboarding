@@ -35,7 +35,7 @@
     },
     "write_route": {
       "route": "internal-firebase-rail",
-      "reason": "public V4 definition writes stay disabled (B-V4-S, staging-only) and public publish parity is unverified; no public write is claimed"
+      "reason": "public V4 definition writes stay disabled (level D, blocker A-UNVERIFIED) and public publish parity is unverified; no public write is claimed"
     },
     "parity": "unverified: the public and internal payload shapes have never been proven equivalent",
     "preserved_gates": {

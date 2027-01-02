@@ -362,6 +362,191 @@ def _receipt_complete(ps, db_path: str, job_id: str, step) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# F26: Duo and Roundtable gates, mode module choice and the guest words check
+# ---------------------------------------------------------------------------
+# A job row's gate pauses it while it waits on a person or a guest. A duo or
+# roundtable job waits at waiting_voice until every included guest has a ready
+# voice sample, and at waiting_review when the judge finds a guest turn the
+# guest's own saved answers do not support. Basic jobs never enter these
+# branches: every branch below is behind a product check.
+_PRODUCTS_WITH_GUESTS = ("duo", "roundtable")
+_PRODUCTS = ("basic",) + _PRODUCTS_WITH_GUESTS
+_GATE_NONE = "none"
+_GATE_WAITING_VOICE = "waiting_voice"
+_GATE_WAITING_REVIEW = "waiting_review"
+# The voice sample is still needed up to the end of Step 11. After that the
+# sample's normal expiry or deletion never pauses the job again.
+_VOICE_GATE_STATUSES = {"received", "researching", "writing", "in_qc",
+                        "generating_art", "producing_audio"}
+_GUEST_WORDS_REVIEW_EXIT = 6
+_GUEST_WORDS_CASE_KIND = "guest_words_review"
+
+
+def _job_product(row: dict) -> str:
+    """The job's product: duo, roundtable, or basic when absent or unknown."""
+    product = str((row or {}).get("product") or "basic").strip().lower()
+    return product if product in _PRODUCTS else "basic"
+
+
+def _truthy(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() in ("1", "true", "yes", "y")
+
+
+def _speaker_rows(ps, db_path: str, job_id: str) -> list:
+    """podcast_speakers rows for the job, or [] when the table is absent."""
+    if ps is None or not db_path:
+        return []
+    conn = ps.connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT speaker_index, role, sample_state, included "
+            "FROM podcast_speakers WHERE job_id = ?", (job_id,)
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def _cast_size(ps, db_path: str, job_id: str, row: dict) -> int:
+    """Cast size is the number of speakers marked as included, or 1 for basic."""
+    product = _job_product(row)
+    if product == "basic":
+        return 1
+    if ps is None or not db_path:
+        return 0
+    return sum(1 for speaker in _speaker_rows(ps, db_path, job_id)
+               if _truthy(speaker.get("included")))
+
+
+def _included_guest_not_ready(ps, db_path: str, job_id: str) -> bool:
+    """True when any included guest on the job has no ready voice sample."""
+    for speaker in _speaker_rows(ps, db_path, job_id):
+        if str(speaker.get("role") or "").strip().lower() != "guest":
+            continue
+        if not _truthy(speaker.get("included")):
+            continue
+        if str(speaker.get("sample_state") or "none").strip().lower() != "ready":
+            return True
+    return False
+
+
+def _set_job_gate(ps, db_path: str, job_id: str, gate: str) -> dict:
+    """Set the job's gate through the sole state writer and verify the readback."""
+    cmd = [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+           "gate", "set", "--job-id", job_id, "--gate", gate]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never a false gate
+        return {"recorded": False, "detail": "gate set could not run: %s" % exc}
+    if proc.returncode != EXIT_OK:
+        return {"recorded": False,
+                "detail": (proc.stderr or proc.stdout or "").strip()[:300]
+                          or "gate set exited %s" % proc.returncode}
+    try:
+        current = _load_job_row(ps, db_path, job_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"recorded": False, "detail": "gate readback failed: %s" % exc}
+    if str(current.get("gate") or "") != gate:
+        return {"recorded": False,
+                "detail": "podcast_jobs.gate did not read back as %s" % gate}
+    return {"recorded": True}
+
+
+def _gate_state(ps, db_path: str, job_id: str, row: dict, product: str) -> dict:
+    """The job's gate after the duo/roundtable voice gate check."""
+    gate = str(row.get("gate") or _GATE_NONE).strip() or _GATE_NONE
+    note = ""
+    if (product in _PRODUCTS_WITH_GUESTS and gate == _GATE_NONE
+            and str(row.get("status") or "") in _VOICE_GATE_STATUSES
+            and _included_guest_not_ready(ps, db_path, job_id)):
+        recorded = _set_job_gate(ps, db_path, job_id, _GATE_WAITING_VOICE)
+        gate = _GATE_WAITING_VOICE
+        if not recorded.get("recorded"):
+            note = ("gate waiting_voice could not be recorded: %s"
+                    % (recorded.get("detail") or "unknown"))
+    return {"gate": gate, "note": note}
+
+
+def _gate_status_out(job_id: str, row: dict, gate: str, note: str = "") -> dict:
+    """Short JSON status for a job paused at a gate. No step is emitted."""
+    out = {
+        "job_id": job_id,
+        "status": row.get("status"),
+        "gate": gate,
+        "step": None,
+        "done": False,
+        "command": None,
+        "note": ("job waits at gate %s; no step is emitted until the gate is "
+                 "cleared" % gate),
+    }
+    if note:
+        out["gate_note"] = note
+    return out
+
+
+def _run_guest_words_check(job_id: str, db_path: str) -> dict:
+    """Run the sibling guest_words_check.py for this job and report its outcome."""
+    script = _script("guest_words_check.py")
+    if not os.path.isfile(script):
+        return {"returncode": None, "detail": "guest_words_check.py is absent"}
+    cmd = [sys.executable, script, "--job-id", job_id, "--db-path", db_path]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never skip the check
+        return {"returncode": None,
+                "detail": "guest_words_check.py could not run: %s" % exc}
+    return {"returncode": proc.returncode,
+            "detail": (proc.stderr or proc.stdout or "").strip()[:300]}
+
+
+def _open_review_case(db_path: str, job_id: str) -> dict:
+    """Open the operator review case for unsupported guest words (journey.py)."""
+    script = _script("journey.py")
+    if not os.path.isfile(script):
+        return {"opened": False, "detail": "journey.py is absent"}
+    evidence = ("guest_words_check found a guest turn its own saved answers do "
+                "not support, or outside research in a guest turn; see "
+                "guest-words-report.json in the job's folder")
+    cmd = [sys.executable, script, "--db-path", db_path, "case", "open",
+           "--kind", _GUEST_WORDS_CASE_KIND, "--job-id", job_id,
+           "--handoff", "5", "--evidence", evidence]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - report failure, never hide it
+        return {"opened": False, "detail": "journey.py could not run: %s" % exc}
+    public = None
+    if proc.stdout:
+        try:
+            public = json.loads(proc.stdout)
+        except ValueError:
+            public = None
+    if (proc.returncode == EXIT_OK and isinstance(public, dict)
+            and public.get("ok") is True):
+        return {"opened": True, "case_id": public.get("case_id"),
+                "created": public.get("created")}
+    return {"opened": False, "returncode": proc.returncode,
+            "detail": (proc.stderr or proc.stdout or "").strip()[:300]}
+
+
+def _mode_module_for(product: str, mode: str) -> str:
+    """The mode module the content instruction names for this product."""
+    if product in _PRODUCTS_WITH_GUESTS:
+        return "modes/%s.md" % product
+    if mode == "interview_style_podcast":
+        return "modes/interview.md"
+    return "modes/personal.md"
+
+
+# ---------------------------------------------------------------------------
 # Step resolution: which step is the runbook on, and what is next?
 # ---------------------------------------------------------------------------
 def _produces_media(flags: dict) -> bool:
@@ -545,14 +730,20 @@ def _next_step(ps, db_path, job_id, row, current: int | str | None) -> int | str
 # ---------------------------------------------------------------------------
 # Command emission
 # ---------------------------------------------------------------------------
-def _emit_content_command(step, job_id: str, row: dict) -> str:
+def _emit_content_command(step, job_id: str, row: dict,
+                          cast_size: int | None = None) -> str:
     """Emit the model_router.py route for a content step. The department agent
     fills the runbook prompt and executes the route in its OWN turn."""
     tier = "qc_judge" if step == 9 else "content"
+    product = _job_product(row)
+    if cast_size is None:
+        cast_size = 1 if product == "basic" else 0
     context = {
         "job_id": job_id,
         "mode": row.get("mode") or "",
         "style": row.get("style") or "",
+        "product": product,
+        "cast_size": int(cast_size),
     }
     if step == "12.5":
         prompt = (
@@ -566,6 +757,11 @@ def _emit_content_command(step, job_id: str, row: dict) -> str:
         prompt = CONTENT_INSTRUCTIONS.get(step)
         if prompt is None:
             raise StepDriverError("no executable content contract for step %s" % step)
+    # F26: duo and roundtable name their own mode module in place of the
+    # interview or personal mode file.
+    prompt = ("%s Follow the production mode rules in "
+              "58-podcast-production-engine/%s."
+              % (prompt, _mode_module_for(product, row.get("mode") or "")))
     payload = {
         "tier": tier,
         "messages": [
@@ -597,7 +793,7 @@ def _emit_content_command(step, job_id: str, row: dict) -> str:
 
 
 def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
-                       flags: dict) -> str:
+                       flags: dict, cast_size: int | None = None) -> str:
     """Emit the EXACT next command for a deterministic step."""
     title = row.get("episode_title") or "<episode-title>"
     client_name = " ".join(
@@ -613,7 +809,7 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         )
 
     if step in (3, 4, 5, 6, 7, 8):
-        return _emit_content_command(step, job_id, row)
+        return _emit_content_command(step, job_id, row, cast_size)
 
     if step == 9:
         # Step 9 QC: the deterministic Tier-1 mechanical checks run first at
@@ -626,7 +822,7 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
                row.get("style") or "",
                ("interview" if row.get("mode") == "interview_style_podcast" else "personal"))
         )
-        judge = _emit_content_command(step, job_id, row)  # tier qc_judge
+        judge = _emit_content_command(step, job_id, row, cast_size)  # tier qc_judge
         return "%s\n\n# Step 9 semantic QC (judge tier):\n%s" % (mechanical, judge)
 
     if step == 10:
@@ -644,6 +840,18 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         )
 
     if step == 11:
+        product = _job_product(row)
+        size = int(cast_size) if cast_size is not None else (
+            1 if product == "basic" else 0)
+        if product in _PRODUCTS_WITH_GUESTS and size >= 2:
+            # F26: a two or more voice episode renders each turn in its own
+            # voice. The multi voice wrapper takes the dialogue file, the
+            # host's saved voice id for speaker 0, then the job id.
+            return (
+                "bash %s <dialogue.json> <reference_id> %s <out.mp3> \"%s\" \"%s\""
+                % (_script("generate_podcast_audio_multi.sh"),
+                   shlex.quote(job_id), client_name, title)
+            )
         return (
             "bash %s <script_file> <reference_id> drama-3 <out.mp3> \"%s\" \"%s\""
             % (_script("generate_podcast_audio.sh"), client_name, title)
@@ -656,7 +864,7 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         )
 
     if step == "12.5":
-        route = _emit_content_command(step, job_id, row)
+        route = _emit_content_command(step, job_id, row, cast_size)
         record = (
             "%s record-show-notes --job-id %s --file <show-notes.txt>"
             % (Path(__file__).resolve(), job_id)
@@ -730,6 +938,239 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         )
 
     raise StepDriverError(f"no command defined for step {step}")
+
+
+# ---------------------------------------------------------------------------
+# F41: Step 15 publish destination proof and uncertain-publish guard
+# ---------------------------------------------------------------------------
+# Every client's shows publish under one host Podbean account, so the channel
+# id is the only thing that picks the show. Right before Step 15 is emitted the
+# driver runs the sibling publish_destination.py --job-id and refuses to emit
+# the publish command when the destination is not proven. It never publishes
+# and never calls Podbean. A Step 15 receipt that exists while no episode link
+# is recorded means the publish was already tried and the outcome is unknown
+# (timeout or error with no episode link), so it is never sent again.
+# Each hold is recorded through the sole state writer's supported command
+# `podcast_state.py hold --job-id <id> --reason <reason>` (F40 stage 1
+# interface) and its receipt is verified; a missing or failed receipt never
+# turns into a held success, and Step 15 is refused either way.
+_DESTINATION_HELD_EXIT = 4
+_DESTINATION_NOT_OK_REASONS = {
+    "missing": "publish_destination_missing",
+    "ambiguous": "publish_destination_ambiguous",
+}
+
+
+def _engine_state_dir() -> Path:
+    """The engine state dir the state writer and the daily check use."""
+    env = os.environ.get("PODCAST_ENGINE_STATE_DIR")
+    if env:
+        return Path(os.path.expanduser(env))
+    return Path.home() / ".openclaw" / "podcast-engine" / "state"
+
+
+def _destination_status(job_id: str, stdout: str) -> str:
+    """Destination status from destination.json in the job's folder, or from
+    the publish_destination.py stdout line when the file is not readable."""
+    try:
+        record = json.loads(
+            (_engine_state_dir() / "jobs" / job_id / "destination.json")
+            .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    status = record.get("status") if isinstance(record, dict) else None
+    if status in _DESTINATION_NOT_OK_REASONS:
+        return status
+    match = re.search(r"publish destination (missing|ambiguous)", stdout or "")
+    return match.group(1) if match else ""
+
+
+def _step15_receipt_state(ps, db_path: str, job_id: str):
+    """State of a completed Step 15 publish receipt, else None.
+
+    A receipt in state begun is a live claim, not an answer: the state
+    writer's receipt begin already returns in_progress and refuses a second
+    dispatch, so the driver keeps emitting the same idempotent checkpoint
+    until the claim is completed. A complete receipt while no episode link is
+    recorded means the publish was tried and its answer was a timeout or an
+    error with no episode link; that outcome is uncertain and never re-sent."""
+    checkpoint = _checkpoint(job_id, 15)
+    conn = ps.connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT state FROM podcast_step_receipts "
+            "WHERE job_id = ? AND step = ? AND action = ?",
+            (job_id, "15", checkpoint["action"]),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is not None and row["state"] == "complete":
+        return row["state"]
+    return None
+
+
+_PUBLISH_HOLD_REASONS = (
+    "publish_destination_missing",
+    "publish_destination_ambiguous",
+    "publish_outcome_unknown",
+)
+
+
+def _hold_outcome_text(hold: dict) -> str:
+    """Plain outcome text for the driver note; never claims a hold unrecorded."""
+    if hold.get("recorded"):
+        return "recorded (%s)" % hold.get("disposition")
+    return "not recorded: %s" % (hold.get("detail") or hold.get("gap") or "unknown")
+
+
+def _publish_hold_record(db_path: str, job_id: str, reason: str) -> dict:
+    """Record a durable per-job publish hold through the supported
+    podcast_state.py hold --reason interface and verify the receipt.
+
+    recorded is True only when the sole state writer exited 0 and reported
+    held true for this exact job and reason. Any refusal, write failure or
+    unreadable receipt leaves recorded False; the caller still refuses Step 15
+    and keeps the exact alert and reason (fail closed, no false held success)."""
+    if reason not in _PUBLISH_HOLD_REASONS:
+        return {"recorded": False, "job_id": job_id, "reason": reason,
+                "detail": "unsupported publish hold reason"}
+    cmd = [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+           "hold", "--job-id", job_id, "--reason", reason]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        return {"recorded": False, "job_id": job_id, "reason": reason,
+                "detail": "podcast_state.py hold could not run: %s" % exc}
+    receipt = None
+    if proc.stdout:
+        try:
+            receipt = json.loads(proc.stdout)
+        except ValueError:
+            receipt = None
+    if (proc.returncode == EXIT_OK and isinstance(receipt, dict)
+            and receipt.get("job_id") == job_id
+            and receipt.get("held") is True
+            and receipt.get("reason") == reason
+            and receipt.get("disposition") in ("held", "already_held")):
+        return {
+            "recorded": True,
+            "job_id": job_id,
+            "reason": reason,
+            "disposition": receipt.get("disposition"),
+            "resume_stage": receipt.get("resume_stage"),
+        }
+    return {
+        "recorded": False,
+        "job_id": job_id,
+        "reason": reason,
+        "returncode": proc.returncode,
+        "detail": (proc.stderr or proc.stdout or "").strip()[:300],
+    }
+
+
+def _raise_operator_alert(job_id: str, client_id: str, failure_class: str,
+                          message: str) -> dict:
+    """Raise an operator alert through the alert path the daily check uses.
+
+    Mirrors podcast-smoke-test.py _dedup_argv: alert-dedup.py raise with the
+    same pinned --state-dir, decision severity (always send, per-episode dedup)
+    and one --episode for the affected job. Best effort: an alert that cannot
+    be raised never hides the fail-closed refusal."""
+    dedup = _script("alert-dedup.py")
+    if not os.path.exists(dedup):
+        return {"raised": False, "detail": "alert-dedup.py is absent"}
+    cmd = [sys.executable, dedup, "raise",
+           "--state-dir", str(_engine_state_dir()),
+           "--client", client_id, "--service", "podbean",
+           "--failure-class", failure_class,
+           "--message", message,
+           "--severity", "decision", "--episode", job_id]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - alert is best effort
+        return {"raised": False, "detail": str(exc)}
+    return {"raised": proc.returncode == 0, "returncode": proc.returncode,
+            "detail": (proc.stderr or proc.stdout or "").strip()[:200]}
+
+
+def _publish_guard(ps, db_path: str, job_id: str, row: dict):
+    """Guard Step 15 right before it is emitted. Returns None to emit the
+    publish command, or a blocked report dict when the publish must not run."""
+    # Uncertain publish: a completed Step 15 receipt while no episode link is
+    # recorded means Step 15 was already tried and the answer was a timeout or
+    # an error with no episode link. Never send it again; hold the job with
+    # reason publish_outcome_unknown. A begun receipt is a live claim: the
+    # state writer's receipt begin already returns in_progress and refuses a
+    # second dispatch, so the same idempotent checkpoint keeps its single claim.
+    receipt_state = _step15_receipt_state(ps, db_path, job_id)
+    if receipt_state is not None:
+        hold = _publish_hold_record(db_path, job_id, "publish_outcome_unknown")
+        return {
+            "hold_reason": "publish_outcome_unknown",
+            "hold": hold,
+            "alert": None,
+            "note": (
+                "Step 15 was already tried for job %s (publish receipt state %s) "
+                "and no episode link is recorded; the publish outcome is unknown, "
+                "so the driver does not send it again. A person looks for the "
+                "episode in the channel first. Hold reason publish_outcome_unknown "
+                "%s" % (job_id, receipt_state, _hold_outcome_text(hold))),
+        }
+    # Destination proof: run publish_destination.py --job-id right before the
+    # Step 15 command is emitted.
+    try:
+        proc = subprocess.run(
+            [sys.executable, _script("publish_destination.py"),
+             "--job-id", job_id, "--db-path", db_path],
+            capture_output=True, text=True, timeout=60, check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never publish
+        return {
+            "hold_reason": "",
+            "hold": {"recorded": False, "job_id": job_id, "reason": "",
+                     "detail": "publish_destination.py could not run: %s" % exc},
+            "alert": None,
+            "note": ("publish_destination.py could not run (%s); Step 15 is not "
+                     "emitted for job %s" % (exc, job_id)),
+        }
+    if proc.returncode == EXIT_OK:
+        return None
+    if proc.returncode == _DESTINATION_HELD_EXIT:
+        status = _destination_status(job_id, proc.stdout)
+        reason = _DESTINATION_NOT_OK_REASONS.get(status, "")
+        if reason:
+            hold = _publish_hold_record(db_path, job_id, reason)
+        else:
+            hold = {"recorded": False, "job_id": job_id, "reason": "",
+                    "detail": "destination status not legible"}
+        alert = _raise_operator_alert(
+            job_id, str(row.get("client_id") or ""),
+            reason or "publish_destination_not_ok",
+            "Podcast job %s is held before Step 15: publish destination is %s "
+            "for show %s; the channel for this episode is not confirmed. Fix the "
+            "channel setup, then run the step driver again."
+            % (job_id, status or "not legible", row.get("show_name") or "?"))
+        return {
+            "hold_reason": reason,
+            "hold": hold,
+            "alert": alert,
+            "note": (
+                "publish_destination.py exited 4 (destination %s); Step 15 is "
+                "not emitted for job %s. Hold reason %s %s"
+                % (status or "not legible", job_id, reason or "(status unknown)",
+                   _hold_outcome_text(hold))),
+        }
+    # Any other failure (unreadable job or database): fail closed too.
+    detail = (proc.stderr or proc.stdout or "").strip()[:300]
+    return {
+        "hold_reason": "",
+        "hold": {"recorded": False, "job_id": job_id, "reason": "",
+                 "detail": "publish_destination.py rc=%s" % proc.returncode},
+        "alert": None,
+        "note": ("publish_destination.py failed rc=%s; Step 15 is not emitted "
+                 "for job %s: %s" % (proc.returncode, job_id, detail)),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1194,6 +1635,16 @@ def cmd_next(args) -> int:
     payload = _load_payload(ps, db_path, args.job_id)
     flags = _resolve_preset_flags(ps, db_path, args.job_id, row)
 
+    # F26: a job paused at a gate emits no step. For duo and roundtable, an
+    # included guest without a ready voice sample sets waiting_voice here.
+    product = _job_product(row)
+    cast_size = _cast_size(ps, db_path, args.job_id, row)
+    gate = _gate_state(ps, db_path, args.job_id, row, product)
+    if gate["gate"] != _GATE_NONE:
+        print(json.dumps(_gate_status_out(args.job_id, row, gate["gate"],
+                                          gate["note"]), ensure_ascii=False))
+        return EXIT_OK
+
     current = _current_step(ps, db_path, args.job_id, row, flags)
     step = _next_step(ps, db_path, args.job_id, row, current)
 
@@ -1257,7 +1708,58 @@ def cmd_next(args) -> int:
             "driver can sequence" % (args.job_id, row.get("status"))
         )
 
-    command = _emit_step_command(step, args.job_id, row, payload, flags)
+    if step == 15:
+        # F41: prove the publish destination, and never re-send an uncertain
+        # publish, right before the Step 15 command is emitted.
+        blocked = _publish_guard(ps, db_path, args.job_id, row)
+        if blocked is not None:
+            out = {
+                "job_id": args.job_id,
+                "status": row.get("status"),
+                "step": 15,
+                "name": STEP_NAMES.get(15, ""),
+                "done": False,
+                "command": None,
+                "held": True,
+                "hold_reason": blocked["hold_reason"],
+                "hold": blocked["hold"],
+                "alert": blocked["alert"],
+                "note": blocked["note"],
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s held before Step 15)" % args.job_id)
+                print("  %s" % blocked["note"])
+            return EXIT_REFUSED
+
+    if step == 11 and product in _PRODUCTS_WITH_GUESTS:
+        # F26: the guest's voice may only say what that guest told us. After
+        # the script's quality check passed and before Step 11, the engine
+        # checks every guest turn itself; the guest has nothing more to do.
+        checked = _run_guest_words_check(args.job_id, db_path)
+        if checked.get("returncode") == _GUEST_WORDS_REVIEW_EXIT:
+            recorded = _set_job_gate(ps, db_path, args.job_id,
+                                     _GATE_WAITING_REVIEW)
+            case = _open_review_case(db_path, args.job_id)
+            note = ("guest words check exited 6; gate waiting_review %s; review "
+                    "case %s"
+                    % ("recorded" if recorded.get("recorded") else
+                       "not recorded: %s" % (recorded.get("detail") or "unknown"),
+                       "opened" if case.get("opened") else
+                       "not opened: %s" % (case.get("detail") or "unknown")))
+            out = _gate_status_out(args.job_id, row, _GATE_WAITING_REVIEW, note)
+            out["case"] = case
+            print(json.dumps(out, ensure_ascii=False))
+            return EXIT_OK
+        if checked.get("returncode") != EXIT_OK:
+            raise StepDriverError(
+                "guest_words_check.py did not pass before Step 11 (exit %s): %s"
+                % (checked.get("returncode"),
+                   checked.get("detail") or "unknown error"))
+
+    command = _emit_step_command(step, args.job_id, row, payload, flags,
+                                 cast_size)
     step_status = STATUS_BY_STEP.get(step, row.get("status"))
     name = STEP_NAMES.get(step, "")
     out = {

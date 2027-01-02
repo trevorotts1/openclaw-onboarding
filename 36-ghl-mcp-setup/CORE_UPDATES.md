@@ -213,7 +213,8 @@ discover operations with `search_operations` and inspect them with `describe_ope
 
 Version note: the `Version` header is chosen per operation from the operation page (documented
 values include `v3`, `2023-02-21`, `2021-07-28`, `2021-04-15`, `legacy`). There is no global
-header rule. `v4` workflow contracts are staging-only evidence.
+header rule. The five workflow definition rows are re-frozen to public `Version: v3`
+(level `D`, blocker `A-UNVERIFIED`) and stay default-deny.
 
 Full reference: [MASTER_FILES_FOLDER]/36-ghl-mcp-setup/ghl-mcp-setup-full.md
 ```

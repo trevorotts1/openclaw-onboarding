@@ -69,7 +69,7 @@ OUTPUT_MP3="${4:-}"
 CLIENT_NAME="${5:-}"
 EPISODE_TITLE="${6:-}"
 
-MAX_RETRIES=3
+MAX_RETRIES="${FISH_TTS_ATTEMPTS_MAX:-2}"
 FISH_API_ENDPOINT="https://api.fish.audio/v1/tts"
 FISH_MP3_BITRATE="${FISH_MP3_BITRATE:-192}"
 PODCAST_LUFS_TARGET="${PODCAST_LUFS_TARGET:--15}"
@@ -110,6 +110,24 @@ case "$MODEL_LC" in
     err "REFUSED: model '$MODEL' is a free tier. The free tier carries no service"
     err "  level agreement and may train on inputs, so it is forbidden for client"
     err "  content. Use the paid model drama-3 with the client's own reference_id."
+    exit 2
+    ;;
+esac
+
+# --- Approved-model lock ---
+# Fish Audio does not reject a misspelled model header. It silently renders on
+# its own default model. Only a model on the approved list may reach the API.
+ALLOWED_MODELS="drama-3 s2.1-pro"
+POLICY_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)/30-fish-audio-api-reference/production-policy.json"
+if [[ -f "$POLICY_FILE" ]] && command -v python3 >/dev/null 2>&1; then
+  POLICY_MODELS="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["allowed_models"]))' "$POLICY_FILE" 2>/dev/null || true)"
+  if [[ -n "$POLICY_MODELS" ]]; then ALLOWED_MODELS="$POLICY_MODELS"; fi
+fi
+case " $ALLOWED_MODELS " in
+  *" $MODEL "*) : ;;
+  *)
+    err "REFUSED: model '$MODEL' is not on the approved list ($ALLOWED_MODELS)."
+    err "  Check the spelling. Nothing was sent to Fish Audio and nothing was billed."
     exit 2
     ;;
 esac
@@ -213,23 +231,33 @@ text = open(sys.argv[3], "r", encoding="utf-8").read()
 def blen(s):
     return len(s.encode("utf-8"))
 
+PAIR_TOKEN = re.compile(r"</?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>")
+
 def split_sentences(paragraph):
     # Split after . ! ? followed by whitespace, but only when bracket depth is
-    # zero so a delivery tag such as [long pause] is never cut. This keeps every
-    # piece whole at the sentence level: we never break mid-sentence.
-    pieces, buf, depth = [], [], 0
-    chars = list(paragraph)
-    for i, ch in enumerate(chars):
+    # zero and no paired word tag is open, so neither a delivery tag such as
+    # [long pause] nor a pair such as <soft>...</soft> is ever cut in two.
+    pieces, buf, depth, pair_open = [], [], 0, False
+    i, n = 0, len(paragraph)
+    while i < n:
+        m = PAIR_TOKEN.match(paragraph, i)
+        if m:
+            pair_open = not m.group(0).startswith("</")
+            buf.append(m.group(0))
+            i = m.end()
+            continue
+        ch = paragraph[i]
         buf.append(ch)
         if ch == "[":
             depth += 1
         elif ch == "]":
             depth = max(0, depth - 1)
-        elif ch in ".!?" and depth == 0:
-            nxt = chars[i + 1] if i + 1 < len(chars) else ""
+        elif ch in ".!?" and depth == 0 and not pair_open:
+            nxt = paragraph[i + 1] if i + 1 < n else ""
             if nxt == "" or nxt.isspace():
                 pieces.append("".join(buf).strip())
                 buf = []
+        i += 1
     tail = "".join(buf).strip()
     if tail:
         pieces.append(tail)

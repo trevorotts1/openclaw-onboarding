@@ -1,0 +1,47 @@
+{
+  "$schema_note": "Podcast Production Engine (Skill 58) JOURNEY DEADLINES. Single source for the timing-table values that set journey stage deadlines, the unacknowledged-case re-alert and monitor cadence (SPEC section 3). journey.py and the monitor read these numbers from this file; no script types a second copy. Times are minutes unless the key ends in _seconds. Production deadlines (writing, audio) pause while the journey state is waiting_on_person or while the release is scheduled for later. Deletion deadlines (config/voice-rules.json) are never paused. Zero em dashes.",
+  "version": "1.0.0",
+  "pinned_at": "2027-01-01",
+  "podcast_engine": {
+    "journey_deadlines": {
+      "survey_to_job_minutes": 5,
+      "live_episode_link_to_delivery_minutes": 10,
+      "writing": {
+        "rule": "double_median_finish_time",
+        "sample_size": 20,
+        "multiplier": 2,
+        "minimum_finished_jobs": 5,
+        "fallback_minutes": 360
+      },
+      "audio": {
+        "rule": "double_median_finish_time",
+        "sample_size": 20,
+        "multiplier": 2,
+        "minimum_finished_jobs": 5,
+        "fallback_minutes": 360
+      },
+      "case_unacknowledged_alert_again_minutes": 30,
+      "monitor": {
+        "every_minutes": 5,
+        "warn_after_missed_checkins": 2,
+        "escalate_after_missed_checkins": 3
+      },
+      "pause": {
+        "pause_production_states": [
+          "waiting_on_person"
+        ],
+        "pause_production_when_release_scheduled_later": true,
+        "never_pause_deletion_deadlines": true
+      }
+    },
+    "journey_deadlines_meaning": {
+      "survey_to_job_minutes": "Longest wait from survey submission to an episode job. A submission with no job is a journey stopped at handoff 3 or 4 and gets a case.",
+      "live_episode_link_to_delivery_minutes": "Longest wait from the live episode link to delivery (handoff 9).",
+      "writing": "Production deadline for handoff 5. Twice the middle (median) finish time of the last sample_size finished jobs of that product; until minimum_finished_jobs finished jobs exist for that product, use fallback_minutes (6 hours).",
+      "audio": "Production deadline for handoff 6. Same rule as writing, measured on the audio finish time, grouped by that product (product column when present, else mode).",
+      "case_unacknowledged_alert_again_minutes": "A case nobody has acknowledged is alerted again after this many minutes, marked escalated.",
+      "monitor": "Monitor cadence from the timing table: every 5 minutes; warn after 2 missed check-ins; escalate after 3.",
+      "pause": "Pause a writing or audio deadline while the journey state is waiting_on_person or the release is scheduled for later. Never pause a deletion deadline."
+    }
+  }
+}

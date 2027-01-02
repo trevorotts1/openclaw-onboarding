@@ -1,7 +1,7 @@
 ---
 name: podcast-production-engine
-description: Turn ONE completed podcast intake survey into ONE published podcast episode, end to end, autonomously, on the client's own box, with the client's own credentials, at a bounded cost, with independent quality control, full durability, and a client-facing dashboard. Fuses the fleet's render lane (Skill 57 podcast mode script writer plus Kie.ai cover, Skill 35 Fish render script plus Podbean playbook, Skill 30 Fish Audio reference) with the Skill 23 professional-podcast doctrine (director-of-podcast, podcast-host, audio-post-producer, qc-specialist-podcast, loudness mastering, quality gates). Runs the canonical 18-step pipeline across four output-type presets (Interview, Solo, Season-Strategy, Episode Asset Pack) and two production modes (Personal Podcast, Interview Style). Content work routes to Ollama Cloud Kimi 2.6 then GLM 5.2 then OpenRouter equivalents then Gemini 3.1 Flash Lite, NEVER an Anthropic model at runtime. The Convert and Flow data plane is Skill 44 caf plus Skill 29 REST only, never a Model Context Protocol tier inside the pipeline. Fish Audio synthesis uses model drama-3 via header with the client's own reference_id, never the free tier for client content. Two separate quality gates that are never conflated: the 8.5 ten-category build gate that decides whether work merges, and the 16 Tier-1 plus 10-dimension rubric plus 3-strike episode gate that decides whether an episode ships to a listener. Move in silence: the engine enrolls the workflow and STOPS, Convert and Flow owns every customer message. Zero em dashes, no triple backtick fences in any produced output.
-version: 1.1.8
+description: Turn ONE completed podcast intake survey into ONE published podcast episode, end to end, autonomously, on the client's own box, with the client's own credentials, at a bounded cost, with independent quality control, full durability, and a client-facing dashboard. Fuses the fleet's render lane (Skill 57 podcast mode script writer plus Kie.ai cover, Skill 35 Fish render script plus Podbean playbook, Skill 30 Fish Audio reference) with the Skill 23 professional-podcast doctrine (director-of-podcast, podcast-host, audio-post-producer, qc-specialist-podcast, loudness mastering, quality gates). Runs the canonical 18-step pipeline across four output-type presets (Interview, Solo, Season-Strategy, Episode Asset Pack) and two production modes (Personal Podcast, Interview Style). Content work routes to the two models each client chooses, a writing model and a different judge model, recorded once per client with set-podcast-models.py. The Convert and Flow data plane is Skill 44 caf plus Skill 29 REST only, never a Model Context Protocol tier inside the pipeline. Fish Audio synthesis uses model drama-3 via header with the client's own reference_id, never the free tier for client content. Two separate quality gates that are never conflated: the 8.5 ten-category build gate that decides whether work merges, and the 16 Tier-1 plus 10-dimension rubric plus 3-strike episode gate that decides whether an episode ships to a listener. Move in silence: the engine enrolls the workflow and STOPS, Convert and Flow owns every customer message. Zero em dashes, no triple backtick fences in any produced output.
+version: 1.1.9
 ---
 
 # Podcast Production Engine (Skill 58)
@@ -75,35 +75,33 @@ SOCIAL PACKAGING lane; this engine is CANONICAL for full published episodes. Ski
 playbook is cross-linked as the productionized Podbean flow. Cross-references are added in both
 directions so an edit to one never silently contradicts the other.
 
-## Runtime model routing (never Anthropic at runtime)
+## Runtime model routing (the client chooses the models)
 
-This skill is authored offline by the build team. The SHIPPED skill routes ALL content work
-through the client's own providers in this fixed cascade and never calls an Anthropic model,
-provider, package, key, or host at runtime:
+This skill ships with no model chosen. Each client names two models once, at onboarding: a
+writing model for content work and a different judge model for the semantic quality checks.
+`scripts/set-podcast-models.py --content <id> --judge <id>` records them in the client's own
+models file beside the podcast job database, so a skill update never erases the choice.
+`scripts/set-podcast-models.py --check` reports SET or NOT SET for both tiers.
 
-1. Ollama Cloud Kimi 2.6 (thinking high) first.
-2. Ollama Cloud GLM 5.2 (thinking high) second.
-3. OpenRouter equivalents in the same order.
-4. Gemini 3.1 Flash Lite as the final fallback.
-
-The judge tier for semantic quality checks (Gemini 3.1 Flash Lite or GLM 5.2) is DISTINCT from
-the writer tier. The writer never grades its own work as the deciding vote. A merge-gate scan
-(guard-no-anthropic-runtime) refuses any Anthropic reference in a shipped runtime file and
-refuses deny-pattern substitutions at runtime; a prior fleet defect shipped Anthropic to 23 of
-32 boxes and this guard exists to make that structurally impossible.
+The judge tier is DISTINCT from the writer tier. The writer never grades its own work as the
+deciding vote, and the setter refuses the same model for both tiers.
 
 `model_router.py` is the deterministic EXECUTOR of that policy: the single call site every
-runtime text turn flows through. It resolves the `content` or `qc_judge` tier from
-config/models.json to the client's own priority-ordered provider chain, resolves each lane's
-credential by ENV LABEL only (live process env first, reported SET or NOT SET, never a value),
-advances the chain on retryable failures (insufficient_credits, auth, rate_limit, timeout,
-refusal), meters every call through podcast-cost-ledger.py (a hard cost ceiling blocks the call
-before it bills), and on chain exhaustion holds the job durably through credit_queue.py with
-exactly ONE deduped founder alert through alert-dedup.py. It refuses at call time any resolved
-model, provider, or family that matches the deny_patterns (claude, anthropic, us.anthropic,
-opus, sonnet, haiku) or an Anthropic-family shape: a deny match is a HARD ERROR, never a silent
-fallback. Every non-primary lane that serves a turn is recorded as a substitution (spooled for
-the delivery report) so the model actually used is always named honestly.
+runtime text turn flows through. It resolves the `content` or `qc_judge` tier in this order: the
+client's explicit choice for the call (route context `model_choice`, then the env labels
+PODCAST_CONTENT_MODEL, PODCAST_QC_JUDGE_MODEL and PODCAST_MODEL_CHOICE), then the client's
+configured defaults (the PODCAST_MODELS_JSON path, then the client's models file beside the job
+database, then config/models.json). When nothing resolves it STOPS with exit 5 and an
+ask-the-client message; it never substitutes a named model silently, and the daily smoke test
+alerts the founder while either tier is unset. It resolves each lane's credential by ENV LABEL
+only (reported SET or NOT SET, never a value), advances the chain on retryable failures
+(insufficient_credits, auth, rate_limit, timeout, refusal), meters every call through
+podcast-cost-ledger.py (a hard cost ceiling blocks the call before it bills), and on chain
+exhaustion holds the job durably through credit_queue.py with exactly ONE deduped founder alert
+through alert-dedup.py. It refuses at call time any model id matching a client-listed deny pattern
+(the shipped list is empty): a deny match is a HARD ERROR, never a silent fallback. Every
+non-primary lane that serves a turn is recorded as a substitution (spooled for the delivery
+report) so the model actually used is always named honestly.
 
     model_router.py validate                  fail-closed check of config/models.json
     model_router.py resolve <content|qc_judge> print a tier chain (SET/NOT SET only)
@@ -143,9 +141,14 @@ the podcast department agent's OWN turn; sub-agents handle pure content work onl
   episodes so chunked synthesis stays consistent.
 - s2.1-pro-free exists but carries NO service level agreement and may train on inputs. It is
   FORBIDDEN for production client content and the render module structurally refuses it.
-- Delivery tags are free-form square brackets for S2.1 Pro (S1 legacy uses parentheses). Tag
-  density is roughly one tag every two to five sentences, concentrated at pivots, palette
-  governed by the respondent's stated tone.
+- Voice direction for drama-3 is plain language in square brackets, the seven paired word tags
+  (`whisper`, `emphasis`, `soft`, `fast`, `slow`, `stress`, `forceful`) and, for multi voice
+  scripts, speaker tags. modules/tagging.md is the guide. A new direction lands roughly every two
+  to three sentences and every time the feeling changes, concentrated at pivots, governed by the
+  respondent's stated tone.
+- The render module accepts only a model on the approved list in
+  30-fish-audio-api-reference/production-policy.json, because Fish Audio does not reject a
+  misspelled model header: it silently renders on its own default model.
 
 ## State vocabulary (podcast_state.py is the single writer)
 
@@ -210,15 +213,159 @@ a second episode. A one-answer change produces a new job key and therefore a new
 
 ### Webhook / intake authentication
 
-Inbound webhook payloads are verified with HMAC-SHA256 via the shared secret
-`PODCAST_INTAKE_INBOUND_SECRET`. Every inbound request must carry an
-`X-Podcast-Intake-Signature` header formatted as `sha256=<hex digest of the raw
-payload bytes>`. Verification runs BEFORE any parsing: the handler hashes the
-raw bytes with HMAC-SHA256 and compares using `hmac.compare_digest` for timing-
-attack resistance. When the secret IS configured, the handler FAILS CLOSED:
-missing or invalid signatures are rejected with no flow created and the
-rejection logged. When the secret is NOT configured, the handler logs a one-line
-warning and proceeds (backward compatibility for existing unsigned senders).
+The upstream survey sender posts to the gateway hooks ingress with an
+`Authorization: Bearer <hooks token>` header. The gateway checks that token before it starts the
+podcast agent turn, so a request with a missing or wrong token never reaches the engine. The hook
+mapping then runs `intake_handler.py --mode trigger-flow --trusted-gateway`; that flag is accepted
+only for a registered `podcast-intake-` route.
+
+A direct call to `intake_handler.py` without `--trusted-gateway` is verified with HMAC-SHA256 via
+the shared secret `PODCAST_INTAKE_INBOUND_SECRET`. The caller passes the
+`X-Podcast-Intake-Signature` value formatted as `sha256=<hex digest of the raw payload bytes>`,
+and verification runs BEFORE any parsing, using `hmac.compare_digest`. When the secret IS
+configured, a missing or invalid signature is rejected with no flow created. When the secret is
+NOT configured, the handler logs a one-line warning and proceeds.
+
+## Products: Basic, Duo, Roundtable
+
+A job has a product. The three product values are fixed: `basic` (Podcast Basic), `duo`
+(Podcast Duo) and `roundtable` (Podcast Roundtable). The product is the `product` column on
+`podcast_jobs` (`product TEXT NOT NULL DEFAULT 'basic'`), set at intake from the survey,
+never guessed: `webhook/mapper.py` normalizes the survey words to the fixed values and
+`webhook/intake_handler.py` passes `--product <value>` to `podcast_state.py create`.
+
+A Duo or Roundtable job also has a gate, the `gate` column on `podcast_jobs` (`gate TEXT NOT
+NULL DEFAULT 'none'`). The gate values are fixed: `none`, `waiting_voice`, `waiting_review`,
+`waiting_group`. While the gate is not `none`, `podcast_step_driver.py next` prints a short
+JSON status that names the gate and returns 0; it emits no step. Only `podcast_state.py gate
+set` and `gate clear` move the gate. A `basic` job keeps `gate` at `none` and behaves exactly
+as before.
+
+Six tables hold the guest parts, all created and written by `podcast_state.py`:
+
+| Table | Holds |
+| --- | --- |
+| `podcast_speakers` | one row per speaker on a job; speaker 0 is always the host, and each guest row carries `answers_state`, `sample_state` and `included` |
+| `podcast_invitations` | one private invitation per guest, with the hashed link token, its 7 day expiry, the state and the saved `question_set_version` |
+| `podcast_voice_permissions` | one permission per guest per show: wording version, time granted, scope, `max_episodes` and state (`active`, `revoked`, `used_up`) |
+| `podcast_permission_uses` | one row per permission and job, `reserved` or `used`, so a retry or a re-render never counts twice |
+| `podcast_voice_samples` | one row per guest recording: the cloud file reference, the exact transcript, its size and sha256, the dates and the deletion proof |
+| `podcast_groups` | one Roundtable group: topic, main question, deadline, `min_guests`, `max_guests`, state and `cast_frozen_at` |
+
+The event names are fixed. Guest events: `voice_uploaded`, `answers_saved`,
+`interview_finished`, `voice_delete_requested`, `invite_resend_requested`. Group events:
+`group_start`, `group_extend`, `group_close`, `guest_added`. The guest pages write each
+event file to the events folder first and post it to the podcast hook; `job_events.py`
+handles each event once and writes only through `podcast_state.py` commands. No guest is
+ever messaged from these scripts; Convert and Flow sends every message.
+
+Which script does what:
+
+| Script | Job |
+| --- | --- |
+| `podcast_state.py` | the single writer: the `product` and `gate` columns, and the speaker, gate, invitation, permission, sample and group commands |
+| `webhook/intake_handler.py`, `webhook/mapper.py` | read the product from the survey and pass `--product` to `create` |
+| `podcast_step_driver.py` | stops at a gate; picks `modes/duo.md` or `modes/roundtable.md`; runs `guest_words_check.py` before step 11; calls `generate_podcast_audio_multi.sh` when the cast has 2 or more included speakers |
+| `modes/duo.md`, `modes/roundtable.md` | the writer and host rules for the two multi-voice products, in the dialogue format, one speaker per turn |
+| `voice_sound_check.py` | checks the guest clip's sound and the spoken permission before a guest counts as ready |
+| `guest_sample_store.py` | puts, fetches and deletes the guest recording in the client's own private cloud folder, plus `sweep-temp` and `status` |
+| `guest_invite.py` | creates, resends and replaces a guest's private invitation through Convert and Flow |
+| `guest_words_check.py` | checks every guest turn against that guest's own saved answers and writes `guest-words-report.json`; exit 0 or 6 |
+| `multi_voice_tts.py`, `generate_podcast_audio_multi.sh` | the saved host voice plus a guest voice made fresh at generation; writes `cast.json`, `audio-estimate.json` and `audio-progress.json` |
+| `job_events.py` | handles the guest and group events once each |
+| `delete_guest_samples.py` | deletes guest recordings on their deadline and on a removal request, and keeps the proof in `delete_proof` |
+| `group_record.py` | the Roundtable group rules: `check`, `preview` and the group events, and the cast freeze |
+| `config/voice-rules.json` | the numbers every script reads |
+
+The guest journey for each product, in order:
+
+| Product | The journey, in order |
+| --- | --- |
+| Podcast Basic | Survey in Convert and Flow, receipt on the thank-you page, production in the host's voice, publication, delivery |
+| Podcast Duo | Survey in Convert and Flow, connect screen, the questions the survey did not cover, the voice sample, receipt, internal quality review, production, publication, delivery |
+| Podcast Roundtable | The host's form in Convert and Flow, a private invitation for each guest, three questions, the voice sample, receipt, the group starts, internal quality review, production, publication, delivery |
+
+The voice sample is required for Duo and Roundtable, even when the guest typed every answer.
+The guest's part ends at the receipt. Nothing after the receipt asks the guest to do
+anything.
+
+## Voices
+
+The host keeps one saved Fish Audio voice across all episodes. Only the host has a saved
+voice. Every guest voice is made at the moment of generation from the guest's recording and
+its exact transcript. No guest voice model is ever created or saved, not for a repeat visit
+and not for a retry.
+
+Basic uses the host's saved voice alone. Duo pairs it with one guest voice. Roundtable pairs
+it with one voice for each guest who is in the recording. The right speaker, natural
+back-and-forth and steady sound come before speed.
+
+`multi_voice_tts.py` sends the host's saved `reference_id` for host turns. For each guest
+turn it gets that guest's clip with `guest_sample_store.py fetch` and sends the clip with its
+exact transcript in `references`, always with the header `model: drama-3`. Before any
+request it writes `cast.json`, reserves every guest permission and writes
+`audio-estimate.json`; `audio-progress.json` holds `state`, `turns_done`, `turns_total` and
+`last_progress`. It never calls the create-model request for a guest and never stores a
+voice ID for a guest.
+
+The full voice rules, the timing table and the removal request procedure are in
+SOP-PODCAST-08 (`23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-08-GUEST-VOICES.md`).
+Every number comes from `config/voice-rules.json`; no script holds its own copy.
+
+## Seeing every guest
+
+A guest's trip is tracked across nine handoffs, one row per handoff reached, in the
+`podcast_journey` table (created by `journey.py`):
+
+| Handoff | From and to | Proof that it happened |
+| --- | --- | --- |
+| 1 | Facebook ad to lead | a Convert and Flow contact with the lead's source ID |
+| 2 | Lead to survey | invitation sent, delivery receipt when there is one, survey started, survey submitted |
+| 3 | Survey to OpenClaw | a saved intake receipt for the final submission |
+| 4 | Intake to job | a job with an episode ID, a start time and a next expected action |
+| 5 | Writing and artwork | the last finished writing step, the judge's result, the cover status |
+| 6 | Voice and audio | the host's saved voice, each guest's ready sample and permission, finished turns, the joined audio file |
+| 7 | Publishing | the intended channel, the Podbean episode ID, the publish state and the listening link |
+| 8 | Link back | the exact episode link read back from the right Convert and Flow record |
+| 9 | Delivery | each guest's message reference and outcome for each channel |
+
+A journey starts at the survey, before any job exists. `journey.py sweep` builds and updates
+the journey rows on every run; `journey.py sweep --with-leads` also reads handoffs 1 and 2
+from Convert and Flow once a day. Each row carries one state: `ok`, `waiting_on_person`,
+`late`, `failed` or `unknown`. A person waiting on a guest is not a failure and gets no case.
+When a deadline passes, the sweep sets the row to `late` and opens a case unless one is
+already open for that journey and handoff.
+
+Cases live in `podcast_cases` with state `open`, `acknowledged` or `resolved`. A case never
+closes by age; it closes only with an outcome. `journey.py case open`, `case ack`, `case
+resolve` and `case list` manage them, and the operator's acknowledgement sends the event
+`case_acknowledged`. `journey.py recover --case-id <id> --action <refresh_link,
+resend_delivery or resume_upload> --by <who>` redoes only the one missing step from the
+receipts the engine already has; publishing is never a recover action. The cases endpoint
+(`src/app/api/podcast/cases/`) returns open cases grouped by client, show and cause for the
+operator page's Needs attention list.
+
+The monitor is `podcast_monitor.py run`, run every 5 minutes from the trigger. It runs the
+tasks in `config/monitor-tasks.json` in order; a task that fails or times out never stops the
+others. Each run writes `monitor-status.json` beside the job database with `last_run` and,
+for each task, `ok`, `last_success` and a short `reason`. Open cases are grouped by client,
+show and cause into one alert per group, sent through `alert-dedup.py` so a handled alert
+stays quiet. A case nobody has acknowledged after 30 minutes is alerted again as escalated;
+when a later check succeeds, one recovery notice is sent. If sending an alert fails, it is
+written to `alert-undelivered.json` beside the job database for the outside watchdog. Warn
+after 2 missed check-ins; escalate after 3.
+
+The delivery record is the `podcast_deliveries` table and `delivery_tracker.py`. The event
+`delivery_sent` (handled by `job_events.py`) runs `delivery_tracker.py record`, which saves
+the newest outbound message reference and state for that contact and channel. States are
+`sent`, `delivered`, `failed` or `unconfirmed`, from proof only, never guessed; `refresh`
+re-reads every `sent` or `unconfirmed` delivery less than 48 hours old. `verify-link
+--job-id <id>` compares the episode link saved on the guest's Convert and Flow record with
+the job's Podbean link: on a match it records handoff 8 as `ok` and sets the contact field
+`podcast_delivery_hold` to `no`; when they differ or the field is empty it sets
+`podcast_delivery_hold` to `yes` and opens a case of kind `link_mismatch`. `summary --job-id
+<id>` prints `guests_total`, `guests_reached` and a `failed` list with channel and reason. A
+guest counts as reached only when at least one allowed channel shows `delivered`.
 
 ## Activation layer (a queued flow never runs itself)
 
@@ -473,9 +620,10 @@ transparency-beat placement, case-study and power-statement placement, opening a
 written first.
 
 STEP 6, DRAFT. status `writing`. Full script in Final Draft format: prose only, everything
-speakable, numbers and symbols written as spoken, Fish Audio square-bracket tags embedded per
-the tagging strategy (roughly one tag every two to five sentences, concentrated at pivots,
-palette governed by the respondent's stated tone).
+speakable, numbers and symbols written as spoken, Fish Audio voice directions embedded per
+modules/tagging.md (the performance plan first, then a new direction roughly every two to three
+sentences and every time the feeling changes, concentrated at pivots, governed by the
+respondent's stated tone).
 
 STEP 7, IMPROVEMENT PASS. status `writing`. More compelling, more disruptive, more emotionally
 captivating, tone enforced in every paragraph. Forbidden from changing the title or thesis,
@@ -524,8 +672,8 @@ bare headless gws call wipes the box's credential store. See `INSTALL.md`,
 
 STEP 12.5, SHOW NOTES. status `publishing`. Draft thorough, enticing show notes (800 to 2500
 characters) from the FROZEN research package and the blueprint alone -- thesis, power statements,
-takeaways, and case studies -- routed through `model_router.py route` on the CONTENT tier (Kimi
-2.6, then GLM 5.2; never an Anthropic model). Honor the writing rules for every produced output:
+takeaways, and case studies -- routed through `model_router.py route` on the CONTENT tier (the
+client's chosen writing model). Honor the writing rules for every produced output:
 zero em dashes, no triple backtick or code-fence markers of any kind. This is the ONE source of
 the Podbean description: a show note shorter than the 200-character floor is a defect, never
 publishable. Persist via `podcast_state.py output --field episode_description`; Step 15 resolves
@@ -534,8 +682,8 @@ dead for real publishes -- a real episode always carries a real description.
 
 STEP 13, BOOK TEASER (Interview mode ONLY; Personal mode skips entirely). status `publishing`.
 First-chapter book intro, at most three pages, in the person's own voice, ending on a
-cliffhanger, built only from what they shared plus verified research, written on Kimi 2.6 or
-GLM 5.2, rendered as a book-typeset PDF with no font below 14 point. The book teaser is the
+cliffhanger, built only from what they shared plus verified research, written on the client's
+chosen writing model, rendered as a book-typeset PDF with no font below 14 point. The book teaser is the
 coup de grace of the SHUA experience.
 
 STEP 14, STORE MEDIA. status `publishing`. Tier 3 REST upload of the MP3, cover, and teaser PDF
@@ -639,8 +787,8 @@ about an episode, and a perfect episode says nothing about merge readiness.
 GATE A, BUILD/MERGE. The fleet 10-category rubric at threshold 8.5. Below 8.5 the executing
 agent fixes the work and re-runs; at or above 8.5 the work pushes and merges. The rubric decides
 quality; nobody asks the founder for a green light the rubric already grants. Riding with Gate
-A: guard-no-anthropic-runtime, guard-cron-inventory, the content-hash restamp gate, the
-annotated-tag gate, the fleet-wide client-name grep, and the update.sh skill-count check.
+A: guard-cron-inventory, the content-hash restamp gate, the annotated-tag gate, the fleet-wide
+client-name grep, and the update.sh skill-count check.
 
 GATE B, EPISODE. Three instruments in order: the 16 Tier 1 hard-fail binary checks (any single
 failure means NOT deliverable), then the 10-dimension quality rubric at 8 or higher on EVERY
@@ -876,7 +1024,7 @@ always SET or NOT SET plus a behavior probe; a value is never printed, echoed, g
 | Credential resolution, pairing, fingerprint | scripts/ghl_credential_gate.py |
 | Mode-to-channel selection (two-show convention), publish passes mode-selected channel as podcast_id | scripts/podcast_channel.py |
 | Step 14 to Step 15 GHL handoff | scripts/podbean_publish.sh proxy-mode URL-match guard |
-| No Anthropic in shipped runtime | scripts/guard-no-anthropic-runtime.py |
+| Client-chosen models, both tiers set and different | scripts/set-podcast-models.py --check |
 | Exactly one cron, no heartbeat, churn sweep | scripts/guard-cron-inventory.py |
 | Alert dedup and storm cap, gateway-only | scripts/alert-dedup.py |
 | Daily funded-reachability smoke test | scripts/podcast-smoke-test.py |

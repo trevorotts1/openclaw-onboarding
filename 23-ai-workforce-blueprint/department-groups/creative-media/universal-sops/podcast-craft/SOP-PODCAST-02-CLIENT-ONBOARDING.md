@@ -172,6 +172,14 @@ recorded on the plan and never fails the episode.
 
 ---
 
+### 2.11 Writing model and judge model (required before go-live)
+
+The engine ships with no model chosen. Ask the client for two models: one to write and a different one to judge. Run, as the runtime user and never as root:
+
+    python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <provider/model> --judge <provider/model>
+
+A model id is provider-qualified (`openrouter/<vendor>/<model>`, `ollama/<model>:cloud`, or `gemini/<model>`). The tool writes the client's own models file beside the podcast job database and refuses the same model for both tiers. Prove it with `set-podcast-models.py --check`: both lines must read SET and the exit code must be 0. The matching provider credential must also be SET in the same scope. While either tier is unset, no episode can be written, `provision-podcast-client.sh` records the step as PENDING, and the daily smoke test alerts the founder. Record the two model ids (never a key) in the per-client setup notes.
+
 ## 3. TEST-SUBMISSION VERIFICATION (T1 to T9; all must pass before go-live)
 
 Execute `verify-t1-t9.sh` and observe every result. T1 through T8 exercise the loopback path; T9 re-runs the T4 case through the real public Cloudflare URL to prove the tunnel and edge, not just local wiring.

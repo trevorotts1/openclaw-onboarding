@@ -67,9 +67,9 @@ The respondent's transparency answer (their number-one current struggle, stored 
 
 ## FISH AUDIO TAG TENDENCIES AND MANDATORY LOCATIONS
 
-Palette tendencies for this engine (square-bracket S2.1 Pro syntax; the tagging module owns the canonical palette and density law): favor [dry], [deadpan], [slightly amused], and [pause] before punchlines and before the counter thesis. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings, not overrides.
+Palette tendencies for this engine (Drama 3 direction syntax; the tagging module owns the canonical palette and density law): favor [dry], [deadpan], [slightly amused], and [pause] before punchlines and before the counter thesis. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings, not overrides.
 
-Mandatory tag locations for this arc: the cold open (set the measured, warm register explicitly), each transition between the six beats, [pause] immediately before The Turn thesis sentence, [pause] before the single hard research finding in The Systematic Case, a soft register on the transparency admission, and a calm landing tag on the final line of The Fishbowl Close. Density target overall is roughly one tag every two to five sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
+Mandatory tag locations for this arc: the cold open (set the measured, warm register explicitly), each transition between the six beats, [pause] immediately before The Turn thesis sentence, [pause] before the single hard research finding in The Systematic Case, a soft register on the transparency admission, and a calm landing tag on the final line of The Fishbowl Close. Density target overall is roughly one tag every two to three sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
 
 ## MODE INTERACTION
 
@@ -100,7 +100,7 @@ FORBIDDEN NAMES (Tier 1 check 10): this engine is modeled on a real, well-known 
 
 ## WORKED-EXAMPLE CALIBRATION
 
-CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Official Dogma) with correct S2.1 Pro tag placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: the belief that staying constantly informed makes you a better decision maker.
+CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Official Dogma) with correct Drama 3 direction placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: the belief that staying constantly informed makes you a better decision maker.
 
 [warm, measured] There is a belief so ordinary that most of us have never once set it down to look at it. It goes like this. The more you know, the better your decisions will be. So we read one more article. We open one more tab. We refresh the feed one more time before we let ourselves choose. [slight pause] We treat this as plain common sense. The responsible thing. The grown-up thing to do.
 

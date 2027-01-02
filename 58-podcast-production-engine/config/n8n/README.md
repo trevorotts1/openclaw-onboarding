@@ -1,10 +1,10 @@
 > **READ THIS FIRST  --  current live path vs. unused fallback.** Step 15 (publish
 > to Podbean) runs in **publish-proxy mode**, the fleet default: `podbean_publish.sh`
-> POSTs straight to the live n8n workflow **"create podcast episode from
-> openclaw"** (`POST /webhook/podbean-publish`), which does the entire publish
-> server-side and returns the permalink synchronously. That workflow is already
-> active on the operator's instance  --  there is nothing in this directory to
-> import for a client box to work.
+> POSTs straight to the live n8n workflow **"Podcast: Publish Episode (Skill 58)"**
+> (`ZpaoEQrHYtDM49y0`, `POST /webhook/podbean-publish`), which does the entire
+> publish server-side and returns the permalink synchronously. That workflow is
+> already active on the operator's instance  --  there is nothing in this directory
+> to import for a client box to work.
 >
 > Everything else in this directory  --  `podbean-broker.workflow.json` and the
 > "Import (manual  --  required)" section below  --  documents an **unused
@@ -38,9 +38,10 @@ credentials because they were never there.
 
 ## Why this exists (and why not the other Podbean workflows)
 
-Trevor's n8n already has a live Podbean workflow, **"create podcast episode from
-openclaw"** (`POST /webhook/podbean-publish`), which injects his creds server-side
-and publishes an episode from `podcast_id` + media URLs. That one now responds
+Trevor's n8n already has a live Podbean workflow, **"Podcast: Publish Episode (Skill 58)"**
+(id `ZpaoEQrHYtDM49y0`, `POST /webhook/podbean-publish`), which injects his creds
+server-side and publishes an episode from `podcast_id` + media URLs. That one now
+responds
 **synchronously**, in the same request/response cycle  --  it is no longer
 fire-and-forget. Proven live on 2026-07-17: a refusal request to the endpoint
 completed in 0.947615 seconds total and returned a fully structured JSON error
@@ -55,30 +56,32 @@ write it to the GHL episode-URL field (which field-triggers the downstream
 ledger. So Skill 58 uses a **token broker** (mint a Channel-scoped token; the
 box keeps the synchronous publish), not the full-publish proxy.
 
-This asset also closes two gaps that used to exist on the live full-publish
-workflow (see "Live full-publish workflow  --  sanitized export" below, which
-records that those same two gaps are now independently closed on the live
-workflow itself): it **requires a shared-token auth gate**, and it keeps the
-app credentials in n8n's **credential vault** instead of plaintext in the
-workflow JSON.
+This asset also closes two gaps that used to exist on the retired full-publish
+workflow `TkL0rn2SH3q32SeB` (retired, never activate; see "Retired full-publish
+workflow  --  sanitized export" below, which records that those same two gaps
+are now independently closed on that workflow itself): it **requires a
+shared-token auth gate**, and it keeps the app credentials in n8n's
+**credential vault** instead of plaintext in the workflow JSON.
 
-## Live full-publish workflow  --  sanitized export (read-only reference)
+## Retired full-publish workflow  --  sanitized export (read-only reference)
 
 `podbean-publish.workflow.json` is a **sanitized, read-only reference export**
-of the live full-publish workflow **"create podcast episode from openclaw"**
-(id `TkL0rn2SH3q32SeB`, `POST /webhook/podbean-publish`). Unlike the broker
-asset above, this workflow already exists and runs live on the instance; the
-file in this repo is not something to import, it is a durable structural
-record of what production runs, captured for audit and onboarding.
+of the retired full-publish workflow **"create podcast episode from openclaw"**
+(id `TkL0rn2SH3q32SeB`, retired, never activate; `POST /webhook/podbean-publish`).
+The live publish workflow is **"Podcast: Publish Episode (Skill 58)"**
+(`ZpaoEQrHYtDM49y0`). Unlike the broker asset above, this retired workflow
+already exists on the instance; the file in this repo is not something to
+import, it is a durable structural record of the retired workflow, captured
+for audit and onboarding.
 
 Captured state (live API re-read on 2026-08-01, the authoritative export):
 62 nodes, 38 connections. The export carries the idempotency ledger, standing
 gate, and media preflight added since the 2026-07 export. The `active` flag is
-dropped from the export (sanitization, below) -- read it live; the live
-workflow is `active: true`. The `versionId` / `activeVersionId` pointer is
+dropped from the export (sanitization, below); `TkL0rn2SH3q32SeB` is retired,
+never activate. The `versionId` / `activeVersionId` pointer is
 deliberately NOT pinned here  --  it changes on every edit to the workflow, so a
-pinned value goes stale on the next live edit and manufactures false audit
-drift against a workflow this repo does not own; read it live from the instance
+pinned value goes stale on the next edit and manufactures false audit
+drift against a workflow this repo does not own; read it from the instance
 if a specific version pointer is ever needed. The stale pre-audit export (51
 nodes, 36 connections) is preserved as
 `podbean-publish.workflow.legacy-2026-07.json` for provenance only and must not
@@ -87,7 +90,7 @@ be imported -- it predates the three governance layers above.
 Sanitization applied before commit (spec `SKILL 58 PODBEAN SERVER-SIDE
 PUBLISH  --  MASTER SPEC v1`, unit U12):
 
-- `pinData` removed entirely. The live workflow's pinned example execution
+- `pinData` removed entirely. The retired workflow's pinned example execution
   carried a real client's name, email, and Podbean channel id; none of that
   reaches this file.
 - Every Gmail node's HTML message body (which is built from live-execution
@@ -117,7 +120,8 @@ The companion gate-test workflow `Podbean Gate Test (TEMP - delete at
 cutover)` (id `aN6MrIJ4zLeKS047`) referenced by earlier revisions of this
 README as the header-auth pattern source has been deleted from the live
 instance (confirmed `NOT_FOUND` on a fresh `GET`) now that its pattern is
-live on the production workflow above.
+live on the live publish workflow **"Podcast: Publish Episode (Skill 58)"**
+(`ZpaoEQrHYtDM49y0`).
 
 ## Canonical publish path (GK-D4/D19  --  Trevor-ratified 2026-07-16)
 
@@ -127,8 +131,8 @@ against BlackCEO's shared Podbean account:
 - **`ZpaoEQrHYtDM49y0`**  --  **"Podcast: Publish Episode (Skill 58) — FAIL-CLOSED v70 FIXED readback"**
   (`POST /webhook/podbean-publish`), the current ACTIVE publish workflow.
   **This is the single canonical publish path.** It supersedes `TkL0rn2SH3q32SeB`
-  (59 nodes, now INACTIVE rollback artifact) and `vuhpiTRVw66HsX3T` (70 nodes,
-  readback-bug deploy, now INACTIVE). Its live graph carries an idempotency
+  (59 nodes, retired, never activate) and `vuhpiTRVw66HsX3T` (70 nodes,
+  readback-bug deploy, retired, never activate). Its live graph carries an idempotency
   ledger (lookup → in-flight → completed/failed/refused, with an
   idempotent-replay short-circuit before any Podbean call), a standing-gate
   identity check (roster lookup by email, refuses and notifies before any
@@ -220,8 +224,11 @@ and the other won:** `COfgxe6HXRcWOleV` had gone dormant (no code change since
 2026-04-13, last execution 2026-07-05, and its complete execution history  --  4 runs
 total  --  was 2 successes and 2 errors) with a structurally reachable
 `executeWorkflowTrigger` entry point and zero governance on its publish chain,
-while `TkL0rn2SH3q32SeB` is the actively maintained, gated, furnace-governed path
-the engine already depends on, hardened the same week this ruling was made.
+while `TkL0rn2SH3q32SeB` was the actively maintained, gated, furnace-governed
+path the engine already depended on, hardened the same week this ruling was
+made. `TkL0rn2SH3q32SeB` is now retired, never activate. The
+live publish workflow is **"Podcast: Publish Episode (Skill 58)"**
+(`ZpaoEQrHYtDM49y0`).
 
 **The decision record.** This ruling resolves the decision named **GK-D4** ("which
 podcast pipeline is canonical," per U74's own spec) and **D19** (U74/GK-12's
@@ -242,8 +249,9 @@ the merge-writer can fold this excerpt away at that point.
 **Someone reading this file in six months:** if you are wondering why two
 Podbean-publishing workflows exist on this n8n instance, that excerpt is the
 full "why." The answer to "which one fires" is more precise than "only one,
-permanently": in **production mode**, only `TkL0rn2SH3q32SeB` can complete a
-publish  --  `COfgxe6HXRcWOleV` now throws instead. In **manual/chat mode**,
+permanently": in **production mode**, only the live publish workflow **"Podcast: Publish Episode (Skill 58)"**
+(`ZpaoEQrHYtDM49y0`) can complete a publish  --  `COfgxe6HXRcWOleV` now throws
+instead; `TkL0rn2SH3q32SeB` is retired, never activate. In **manual/chat mode**,
 `COfgxe6HXRcWOleV`'s draft is still fully reachable and still ungoverned; see
 "Deactivation semantics and the live caller" above for what remains open and
 why that gap is tracked as `K6-U74-r2`, not closed by this ruling.
@@ -461,12 +469,13 @@ and the "owed" vaulting above is not being carried forward for either ID:**
   covered by the same `D-U65` NEVER-VAULT, NEVER-PRINT, NEVER-ROTATE ruling
   above, which this pass did not touch, re-open, or reinterpret.
 
-## Operator: live full-publish workflow hardening  --  CLOSED
+## Operator: retired full-publish workflow hardening  --  CLOSED
 
-Earlier revisions of this README flagged two gaps on the live **"create
-podcast episode from openclaw"** (`/webhook/podbean-publish`) workflow. A
-live API re-read on 2026-07-16 (see "Live full-publish workflow  --  sanitized
-export" above) shows both are now closed on the live workflow itself, out of
+Earlier revisions of this README flagged two gaps on the retired **"create
+podcast episode from openclaw"** (`TkL0rn2SH3q32SeB`, retired, never activate;
+`/webhook/podbean-publish`) workflow. A
+live API re-read on 2026-07-16 (see "Retired full-publish workflow  --  sanitized
+export" above) shows both are now closed on that retired workflow itself, out of
 band from this repository:
 
 1. **Auth gate  --  CLOSED.** The webhook node now carries
@@ -481,7 +490,7 @@ band from this repository:
    BlackCEO (client_credentials)` (id `EZApXhsHExXctBrB`); no `client_id` /
    `client_secret` literal exists in this workflow's JSON.
 
-This closure covers only `TkL0rn2SH3q32SeB`. The separate, pre-existing,
+This closure covers only `TkL0rn2SH3q32SeB` (retired, never activate). The separate, pre-existing,
 operator-deferred plaintext-credential debt inside workflows
 `BqRLOn8TP1wPaAzn` and `COfgxe6HXRcWOleV` (see "OWED  --  live application was
 not done by this pass" above) is unaffected and remains open; per standing

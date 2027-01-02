@@ -333,7 +333,7 @@ class FrozenRegistryCapabilityTest(unittest.TestCase):
             with self.subTest(operation_id=operation_id):
                 self.assertIn(operation_id, FROZEN_OPERATIONS)
                 frozen = FROZEN_OPERATIONS[operation_id]
-                self.assertEqual(frozen.version, "v4")
+                self.assertEqual(frozen.version, "v3")
                 self.assertTrue(frozen.write)
                 self.assertTrue(frozen.approval_required)
                 self.assertFalse(gate.get(operation_id).enabled)

@@ -47,14 +47,14 @@ required path, and why.
 | C15 | `README.md:294` | Skill index still advertises a 5-tier chain with Community MCP (588 tools) and `$GHL_COMMUNITY_MCP_URL` | Route policy: official MCP (four tools) → public REST → browser; community tier absent | Per operation | **44 + 06 required** | Stale description must match retirement; authoring fallbacks unchanged |
 | C16 | `ONBOARDING-TRIGGERS.md:68` | Trigger text advertises Community MCP on port 8765 and a launchd/systemd server | Same route policy | Per operation | **44 + 06 required** | Same stale-claim correction; no service to supervise |
 | C17 | `44-convert-and-flow-operator/tools/siglaunch/provisioning/provisioning.py:29-36` | Signature-funnel Phase-A catalog: list/create tags, custom fields, products through injected `Catalog` | `tags.list` GET `/locations/{locationId}/tags`; `tags.create` POST `/locations/{locationId}/tags`; `custom_fields.list` GET `/locations/{locationId}/customFields`; `custom_fields.create` POST `/locations/{locationId}/customFields`; `products.list` GET `/products/`; `products.create` POST `/products/` | `v3` | **44 + 06 required** | Skill 44 owns launch engine + workflow build; Skill 06 owns downstream form/survey/funnel authoring. **No production Catalog binding exists in this tree** — protocol is injected; binding to `PublicGhlAdapter` is the remaining gap |
-| C18 | `tests/fixtures/ghl_compat/aliases.json:110,137-140` | Machine fixture of community tool → operation ids | `products.list` GET `/products/`; `workflows.list` GET `/workflows/`; `workflows.enroll` POST `/contacts/{contactId}/workflow/{workflowId}` | `v3` | **44 required** | `ghl_get_workflow` / `ghl_publish_workflow` map to `v4` staging rows; production fallback is Skill 44 private `workflows.private.get` / `workflows.private.publish` (Version `2021-07-28`), never staging |
+| C18 | `tests/fixtures/ghl_compat/aliases.json:110,137-140` | Machine fixture of community tool → operation ids | `products.list` GET `/products/`; `workflows.list` GET `/workflows/`; `workflows.enroll` POST `/contacts/{contactId}/workflow/{workflowId}` | `v3` | **44 required** | `ghl_get_workflow` / `ghl_publish_workflow` map to `workflows.definition.read` / `workflows.status.publish` (public Version `v3`, level `D`, blocker `A-UNVERIFIED`, default-deny); production fallback is Skill 44 private `workflows.private.get` / `workflows.private.publish` (Version `2021-07-28`) |
 
 ### Historical catalog references (not live callers)
 
 | ID | Reference (file:line) | Former operation | Replacement | Version header | Skill 44/06 required fallback? | Why |
 |---|---|---|---|---|---|---|
 | D01 | `36-ghl-mcp-setup/ghl-mcp-setup-full.md:983,986,1025,1026` | Catalog: `create_opportunity`, `get_forms`, `get_form_submissions`, `ghl_get_surveys`, `ghl_trigger_workflow`, `ghl_publish_workflow` | `opportunities.create` POST `/opportunities/`; `opportunities.search` GET `/opportunities/search`; `pipelines.list` GET `/opportunities/pipelines`; `forms.list` GET `/forms/`; `forms.submissions.list` GET `/forms/submissions`; `surveys.list` GET `/surveys/`; `surveys.submissions.list` GET `/surveys/submissions`; `workflows.enroll` POST `/contacts/{contactId}/workflow/{workflowId}` | `v3` | **06 + 44 required** | Forms, surveys and funnel authoring have no public create API; workflow build/edit is Skill 44 only |
-| D02 | `36-ghl-mcp-setup/GHL-LOOKUP-SOP.md:239-240` | `ghl_create_workflow`, `ghl_update_workflow_actions` (undocumented internal wrapper) | **Capability gap** for authoring; `workflows.list` GET `/workflows/` for reads | `v4` is staging-only; list is `v3` | **44 required** | Skill 44 internal Build API is the only verified programmatic workflow build path |
+| D02 | `36-ghl-mcp-setup/GHL-LOOKUP-SOP.md:239-240` | `ghl_create_workflow`, `ghl_update_workflow_actions` (undocumented internal wrapper) | **Capability gap** for authoring; `workflows.list` GET `/workflows/` for reads | `v3` (list and the re-frozen definition rows; level `D`, blocker `A-UNVERIFIED`) | **44 required** | Skill 44 internal Build API is the only verified programmatic workflow build path |
 
 ### Domain coverage
 
@@ -66,7 +66,7 @@ required path, and why.
 | Forms | D01, C13 | `GET /forms/`, `GET /forms/submissions` — `v3` | **Yes — Skill 06** browser builder: no public create API (`forms.update` is undocumented, `B-NO-CONTRACT`) |
 | Surveys | D01, C13 | `GET /surveys/`, `GET /surveys/submissions` — `v3`; `surveys.get`/`surveys.write` are internal/browser (`B-INTERNAL`/`B-NO-CONTRACT`) | **Yes — Skill 06** browser builder |
 | Opportunities / pipelines | D01 | `GET /opportunities/search`, `GET/POST /opportunities/`, `PUT /opportunities/{id}`, `PUT /opportunities/{id}/status`, `GET /opportunities/pipelines` — `v3` | No |
-| Workflows | C18, D02 | `GET /workflows/`, `POST/DELETE /contacts/{contactId}/workflow/{workflowId}` — `v3` | **Yes — Skill 44** internal Build API for create/edit. `workflows.definition.*` are `v4` staging-only (`B-V4-S`) and are not production operations |
+| Workflows | C18, D02 | `GET /workflows/`, `POST/DELETE /contacts/{contactId}/workflow/{workflowId}` (Version `v3`) | **Yes: Skill 44** internal Build API for create/edit. `workflows.definition.*` are public Version `v3` rows (level `D`, blocker `A-UNVERIFIED`, re-frozen by F20) and stay default-deny until a tenant capability record enables them |
 | Signature funnel consumers | C17 | `caf` (Tier 0) + the public rows above; `CafExecutor` drives `caf workflows build/list/export` | **Yes — 44 + 06**; production `Catalog` binding absent |
 
 ## Explicit gaps and staging warnings
@@ -78,11 +78,13 @@ required path, and why.
   `ghl_create_product_collection`, `ghl_list_product_collections`,
   `ghl_list_inventory`, `ghl_bulk_edit_products`, `ghl_create_workflow`,
   `ghl_update_workflow_actions`.
-- **Staging-only, never production:** `workflows.definition.read`,
+- **Re-frozen to the public API, default-deny:** `workflows.definition.read`,
   `workflows.definition.create`, `workflows.definition.update`,
-  `workflows.status.publish`, `workflows.definition.delete` — Version `v4`,
-  level `S`, blocker `B-V4-S`, staging marketplace docs. The alias fixture
-  records the private Skill 44 fallback for the read/publish pair.
+  `workflows.status.publish`, `workflows.definition.delete` at Version `v3`,
+  level `D`, blocker `A-UNVERIFIED`, production marketplace docs under
+  `/ghl/workflows/`. The capability gate still admits nothing from these rows.
+  The alias fixture records the private Skill 44 fallback for the read/publish
+  pair.
 - **Official MCP rows carry no `Version` header** (registry `version=None`).
   The `/mcp/` transport examples in Skill 36 send `Version: 2021-07-28` at the
   HTTP layer, but no per-operation version is recorded. Do not invent one.
