@@ -37,7 +37,8 @@
 # for the account. When either is not set it refuses clearly and touches no
 # file. The folder is private: no permission is ever created on an uploaded
 # file, no sharing link is ever requested or printed, and a folder carrying an
-# anyone permission is refused before any upload. Desktop syncing of the cloud
+# anyone permission or any permission whose role is not owner is refused
+# before any upload. Desktop syncing of the cloud
 # folder stays off; this script speaks the REST API only. Audio never goes into
 # Convert and Flow, the media library or any automation log.
 #
@@ -205,6 +206,23 @@ def _parse_ts(value):
         except ValueError:
             continue
     return None
+
+
+def _parse_upload_time(value):
+    """Parse the true upload time the Command Center wrote in meta.json (ISO
+    with Z and milliseconds) or a stored UTC timestamp. Aware UTC or None."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _load_voice_rules():
@@ -519,13 +537,21 @@ class DriveClient:
 
     def ensure_folder_private(self):
         """The folder is private. Refuse before any upload when it carries a
-        public link permission."""
+        public link permission or any permission whose role is not owner."""
         for perm in self.folder_permissions():
-            if str(perm.get("type") or "").strip().lower() == "anyone":
+            ptype = str(perm.get("type") or "").strip().lower()
+            role = str(perm.get("role") or "").strip().lower()
+            if ptype == "anyone":
                 raise ConfigError(
                     "the configured guest sample folder is not private: it carries a public "
                     "(anyone) permission; remove that sharing link before guest recordings "
                     "are stored. Nothing was uploaded.")
+            if role != "owner":
+                raise ConfigError(
+                    "the configured guest sample folder is not private: it carries a %s "
+                    "permission (%s); remove every share except the owner before guest "
+                    "recordings are stored. Nothing was uploaded."
+                    % (role or "non-owner", ptype or "unknown"))
 
     def storage_quota(self):
         status, raw = self._drive("GET", "/drive/v3/about?fields=storageQuota")
@@ -886,12 +912,14 @@ def _newest_age_seconds(path, now_dt):
 # ---------------------------------------------------------------------------
 
 def _guest_first_name(job, speaker):
-    first = str((job or {}).get("submitter_first_name") or "").strip()
-    if first:
-        return first.split()[0]
+    """The speaker's own first name, falling back to the job submitter only
+    when the guest has no display name (a shared job names the submitter)."""
     display = str((speaker or {}).get("display_name") or "").strip()
     if display:
         return display.split()[0]
+    first = str((job or {}).get("submitter_first_name") or "").strip()
+    if first:
+        return first.split()[0]
     return ""
 
 
@@ -1189,6 +1217,11 @@ def cmd_put(args, db_path, rules):
                 "--state", SAMPLE_STATE_STORED]
     if seconds is not None:
         add_args += ["--seconds", repr(float(seconds))]
+    # The true upload time from meta.json: a delayed upload never moves the
+    # never-published keep window later than the spoken promise.
+    uploaded_at = _parse_upload_time(meta.get("uploaded_at"))
+    if uploaded_at is not None:
+        add_args += ["--uploaded-at", uploaded_at.strftime("%Y-%m-%d %H:%M:%S")]
     rc_add, sample, detail_add = _state_call(add_args, db_path)
     if rc_add != 0 or not isinstance(sample, dict) or not sample.get("sample_id"):
         raise StateReadError(detail_add or "sample add failed")
