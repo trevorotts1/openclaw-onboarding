@@ -3140,17 +3140,56 @@ def _permission_grant(conn, args):
     _emit(args, out)
 
 
+def _show_name_key(value) -> str:
+    """Show identity for comparison: case and spacing alone never make a new show."""
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _job_show_name(conn, job, guest_contact_id) -> str:
+    """A job's show name, learned the way the rest of the engine learns it.
+
+    The stored intake payload wins over the job row (podcast_step_driver,
+    publish_destination). When both are empty, the show on this guest's own
+    invitation is what guest_sample_store wrote the permission from."""
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            (job["job_id"],)).fetchone()
+        payload = json.loads(row[0]) if row and row[0] else None
+    except (sqlite3.Error, TypeError, ValueError):
+        payload = None
+    candidates = [payload.get("show_name") if isinstance(payload, dict) else None,
+                  job["show_name"]]
+    guest = canonical_guest_id(guest_contact_id)
+    if guest:
+        for inv in conn.execute(
+                "SELECT contact_id, show_name FROM podcast_invitations "
+                "WHERE job_id = ? ORDER BY created_at DESC, invitation_id DESC",
+                (job["job_id"],)).fetchall():
+            if canonical_guest_id(inv["contact_id"]) == guest:
+                candidates.append(inv["show_name"])
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def _permission_scope_mismatch(conn, perm, job) -> str:
-    """Name of the scope field a permission does not share with the job, or "".
+    """Reason a permission may not be used on the job, or "".
 
     A voice permission may be used only by the same client, the same show and
     the same guest: the job's contact, or a guest speaker row on that job (Duo
     and Roundtable jobs carry each invited guest as a speaker row)."""
     if str(perm["client_id"] or "").strip() != str(job["client_id"] or "").strip():
-        return "client"
-    p_show = str(perm["show_name"] or "").strip().casefold()
-    if not p_show or p_show != str(job["show_name"] or "").strip().casefold():
-        return "show"
+        return "was granted for a different client than job %s" % job["job_id"]
+    job_show = _job_show_name(conn, job, perm["contact_id"])
+    if not job_show:
+        return ("cannot be matched to job %s: the job has no show name in its "
+                "stored payload, job row or guest invitation" % job["job_id"])
+    p_show = _show_name_key(perm["show_name"])
+    if not p_show or p_show != _show_name_key(job_show):
+        return "was granted for a different show than job %s" % job["job_id"]
     p_guest = canonical_guest_id(perm["contact_id"])
     guests = {canonical_guest_id(job["contact_id"])}
     for row in conn.execute(
@@ -3159,7 +3198,7 @@ def _permission_scope_mismatch(conn, perm, job) -> str:
         guests.add(canonical_guest_id(row["contact_id"]))
     guests.discard("")
     if not p_guest or p_guest not in guests:
-        return "guest"
+        return "was granted for a different guest than job %s" % job["job_id"]
     return ""
 
 
@@ -3181,8 +3220,7 @@ def _permission_reserve(conn, args):
         mismatch = _permission_scope_mismatch(conn, perm, job)
         if mismatch:
             raise WriterRefused(
-                "permission %s was granted for a different %s than job %s; reserve refused"
-                % (args.permission_id, mismatch, args.job_id))
+                "permission %s %s; reserve refused" % (args.permission_id, mismatch))
         use_row = conn.execute(
             "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
             (args.permission_id, args.job_id),
