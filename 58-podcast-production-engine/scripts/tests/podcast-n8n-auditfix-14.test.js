@@ -227,4 +227,20 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.ok(cond.includes("=== 'draft'"));
   assert.ok(N['Respond - Draft Not Verified'].parameters.responseBody.includes("ok: false"));
 }
+// Merge nodes refuse an absent file_key before the payload is assembled.
+{
+  const [w, N] = load('podbean-publish.workflow.json');
+  for (const [name, kind] of [
+    ['Merge Audio Binary  --  Reattach to Presigned URL', 'audio'],
+    ['Merge Image Binary  --  Reattach to Presigned URL', 'image']
+  ]) {
+    const code = N[name].parameters.jsCode;
+    const run = (auth, bin) => new Function('$', '$input', code)(
+      () => ({ first: () => ({ binary: { [kind]: bin } }) }),
+      { first: () => ({ json: auth }) });
+    assert.throws(() => run({ presigned_url: 'https://s3.example/x' }, { fileName: 'a' }), /file_key/);
+    const ok = run({ presigned_url: 'https://s3.example/x', file_key: 'K1' }, { fileName: 'a' });
+    assert.strictEqual(ok[0].json.file_key, 'K1');
+  }
+}
 console.log('selftest_auditfix14: all checks passed');
