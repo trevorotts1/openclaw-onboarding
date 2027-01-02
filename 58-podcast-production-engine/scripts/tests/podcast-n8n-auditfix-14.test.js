@@ -212,4 +212,19 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.ok(N['Respond - Deleted'].parameters.responseBody.includes('deleted: true'));
   assert.strictEqual(N['Delete Episode'].parameters.url.includes("$('Podbean OAuth - Account Token')"), true);
 }
+// Draft test: create uses the uploadAuthorize file_key, and the draft is
+// deleted only after the fetched status is proven to be draft.
+{
+  const [w, N] = load('podcast-draft-test.workflow.json');
+  const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
+  const mk = N['Create Draft Episode'].parameters.bodyParameters.parameters.find(p => p.name === 'media_key');
+  assert.ok(mk.value.includes("$('uploadAuthorize')"));
+  assert.ok(!mk.value.includes('$json.file_key'));
+  assert.deepStrictEqual(tg('Fetch Draft - Verify'), ['IF - Draft Status Is Draft']);
+  assert.deepStrictEqual(tg('IF - Draft Status Is Draft', 0), ['Podbean OAuth - Delete Token']);
+  assert.deepStrictEqual(tg('IF - Draft Status Is Draft', 1), ['Respond - Draft Not Verified']);
+  const cond = N['IF - Draft Status Is Draft'].parameters.conditions.conditions[0].leftValue;
+  assert.ok(cond.includes("=== 'draft'"));
+  assert.ok(N['Respond - Draft Not Verified'].parameters.responseBody.includes("ok: false"));
+}
 console.log('selftest_auditfix14: all checks passed');

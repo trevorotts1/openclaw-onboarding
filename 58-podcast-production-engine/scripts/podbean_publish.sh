@@ -1524,9 +1524,15 @@ if [ "$DRAFT_MODE" = "1" ]; then
   RESP_BODY=""
   log "draft mode: verifying draft episode ${EPISODE_ID} (fetch-back) before deletion"
   DRAFT_STATUS=""
+  DRAFT_VERIFIED=false
   if http_request GET "$PODBEAN_API/episodes/${EPISODE_ID}?access_token=${ACCESS_TOKEN}"; then
     DRAFT_STATUS="$(printf '%s' "$RESP_BODY" | json_field episode status)"
-    log "draft verified: episode ${EPISODE_ID} status=${DRAFT_STATUS:-unknown}"
+    if [ "$DRAFT_STATUS" = "draft" ]; then
+      DRAFT_VERIFIED=true
+      log "draft verified: episode ${EPISODE_ID} status=draft"
+    else
+      log "warning: draft fetch-back returned status=${DRAFT_STATUS:-unknown}, not draft"
+    fi
   else
     log "warning: draft fetch-back failed (HTTP ${RESP_CODE:-000}); proceeding to delete"
   fi
@@ -1539,8 +1545,21 @@ if [ "$DRAFT_MODE" = "1" ]; then
     log "warning: draft episode ${EPISODE_ID} could not be deleted (HTTP ${RESP_CODE:-000}); manual cleanup may be needed"
   fi
   RESP_BODY=""
-  emit_result "{\"status\":\"draft-verified\",\"idempotent_skip\":false,\"draft\":true,\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
-  exit 0
+  if [ "$DRAFT_VERIFIED" = "true" ] && [ "$DRAFT_DELETED" = "true" ]; then
+    emit_result "{\"status\":\"draft-verified\",\"idempotent_skip\":false,\"draft\":true,\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
+    exit 0
+  fi
+  # A draft run that could not prove the draft or could not delete it is not a
+  # verified run: report it truthfully and exit nonzero so no caller reads a
+  # false pass.
+  DRAFT_REASON=""
+  [ "$DRAFT_VERIFIED" = "true" ] || DRAFT_REASON="draft_not_verified"
+  if [ "$DRAFT_DELETED" != "true" ]; then
+    [ -n "$DRAFT_REASON" ] && DRAFT_REASON="${DRAFT_REASON}_and_delete_failed" || DRAFT_REASON="draft_delete_failed"
+  fi
+  log "ERROR: draft verification failed (${DRAFT_REASON}) for episode ${EPISODE_ID} (status=${DRAFT_STATUS:-unknown}, deleted=${DRAFT_DELETED})"
+  emit_result "{\"status\":\"draft-failed\",\"idempotent_skip\":false,\"draft\":true,\"reason\":$(jstr "$DRAFT_REASON"),\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
+  exit 1
 fi
 
 [ -n "$PERMALINK" ] || die "episode created but no permalink_url returned (HTTP ${RESP_CODE}): $(redact "$RESP_BODY")"
