@@ -86,6 +86,7 @@ def _values(**overrides):
             "lead_form": "unit-test-lead-form",
             "audience": "unit-test-audience",
             "pixel": "unit-test-pixel",
+            "be_featured_link": "https://unit-test-survey.example.invalid/intake",
         },
         "credential_references": [{"name": "unit", "reference": "unit-test-ref"}],
         "alarm": {"enrollment": "unit-test-enrollment"},
@@ -109,6 +110,17 @@ class _Case(unittest.TestCase):
         self.dir = self.tmp.name
         self.receipts = os.path.join(self.dir, "receipts")
         os.makedirs(self.receipts)
+
+    def _valid_sheet(self):
+        images = []
+        for slot in ("welcome", "style_choice", "story_step", "cover_picture", "finish", "background"):
+            path = os.path.join(self.dir, "valid-%s.png" % slot)
+            Path(path).write_bytes(_png(1800, 720))
+            images.append({"slot": slot, "file": path, "alt_text": "alt %s" % slot})
+        sheet = _values()
+        sheet["sheet_version"] = "1.0"
+        sheet["brand"]["images"] = images
+        return sheet
 
 
 def _png(width, height):
@@ -488,6 +500,70 @@ class GuestSampleSettingsTests(_Case):
         self.assertEqual(status, "FAIL")
         self.assertIn("PODCAST_GUEST_SAMPLE_FOLDER_ID", note)
         self.assertIn("PODCAST_GUEST_SAMPLE_ACCOUNT", note)
+
+
+class _FakeCustomValues:
+    def __init__(self, entries=None, stuck=False):
+        self.location_id = "unit-test-location-0001"
+        self.entries = [dict(entry) for entry in (entries or [])]
+        self.stuck = stuck
+
+    def request(self, method, path, body=None):
+        if method == "GET":
+            if self.stuck:
+                return {"customValues": [
+                    {"id": "cv-1", "name": "be_featured_link", "value": ""}
+                ]}
+            return {"customValues": [dict(entry) for entry in self.entries]}
+        if method == "PUT":
+            target = path.rsplit("/", 1)[-1]
+            for entry in self.entries:
+                if str(entry.get("id")) == target:
+                    entry.update(body or {})
+            return {}
+        if method == "POST":
+            entry = dict(body or {})
+            entry["id"] = "cv-%d" % (len(self.entries) + 1)
+            self.entries.append(entry)
+            return {}
+        return {}
+
+
+class BeFeaturedLinkTests(_Case):
+    """be_featured_link is set and read back so the Facebook reminder texts carry a link."""
+
+    def test_blank_sheet_carries_be_featured_link(self):
+        blank = json.loads(
+            (_ENGINE / "config" / "client-setup.blank.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(blank["facebook"]["be_featured_link"], "")
+
+    def test_missing_be_featured_link_is_refused_by_plain_label(self):
+        sheet = self._valid_sheet()
+        sheet["facebook"]["be_featured_link"] = ""
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(sheet)
+        self.assertIn("Facebook reminder survey link (be_featured_link)", str(caught.exception))
+
+    def test_invite_hooks_sets_be_featured_link_even_when_no_product_is_used(self):
+        values = _values()
+        fake = _FakeCustomValues([
+            {"id": "cv-1", "name": "be_featured_link", "value": ""}
+        ])
+        with mock.patch.object(SF, "_ghl_custom_values_client", return_value=fake):
+            status, note = SF._run_invite_hooks({"values": values, "receipts": self.receipts})
+        self.assertEqual(status, "OK")
+        self.assertIn("be_featured_link", note)
+        entry = next(e for e in fake.entries if e["name"] == "be_featured_link")
+        self.assertEqual(entry["value"], values["facebook"]["be_featured_link"])
+
+    def test_be_featured_link_that_does_not_read_back_fails_the_step(self):
+        values = _values()
+        fake = _FakeCustomValues(stuck=True)
+        with mock.patch.object(SF, "_ghl_custom_values_client", return_value=fake):
+            status, note = SF._run_invite_hooks({"values": values, "receipts": self.receipts})
+        self.assertEqual(status, "FAIL")
+        self.assertIn("be_featured_link", note)
 
 
 if __name__ == "__main__":

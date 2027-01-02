@@ -535,6 +535,9 @@ def validate_sheet(sheet):
         ("pixel", "Facebook pixel"),
     ):
         _need_text(facebook, key, label)
+    reminder_link_label = "Facebook reminder survey link (be_featured_link)"
+    reminder_link = _need_text(facebook, "be_featured_link", reminder_link_label)
+    _check_url(reminder_link, reminder_link_label)
 
     references = sheet.get("credential_references")
     if not isinstance(references, list) or len(references) == 0:
@@ -1380,13 +1383,19 @@ def _write_custom_value(client, name, value, entry):
 
 
 def _run_invite_hooks(ctx):
-    """Set and read back each invite hook custom value a used product needs."""
+    """Set and read back each invite hook custom value a used product needs and
+    the be_featured_link custom value the Facebook reminder ladders read."""
     products = ctx["values"]["products"]
     plan = [
         (name, str(products[product][name]).strip())
         for product, name, _label in HOOK_CUSTOM_VALUES
         if products[product]["used"]
     ]
+    reminder_link = str(
+        (ctx["values"].get("facebook") or {}).get("be_featured_link") or ""
+    ).strip()
+    if reminder_link:
+        plan.append(("be_featured_link", reminder_link))
     off = [product for product in PRODUCTS if not products[product]["used"]]
     off_note = "off: " + ", ".join(off) if off else ""
     if not plan:
@@ -1412,7 +1421,7 @@ def _run_invite_hooks(ctx):
         elif PLACEHOLDER_MARK in value.upper():
             problems.append("%s reads back the placeholder %s" % (name, PLACEHOLDER_MARK))
         elif value != address:
-            problems.append("%s reads back a different address" % name)
+            problems.append("%s reads back a different value than the sheet" % name)
     if problems:
         return "FAIL", "; ".join(problems) + "; the setup stays incomplete"
     parts = []
@@ -2027,7 +2036,7 @@ def build_steps(values):
         {
             "id": "invite_hooks",
             "kind": "auto",
-            "title": "Set and read back the three invite hook custom values",
+            "title": "Set and read back the invite hook and be_featured_link custom values",
             "does": (
                 "After the snapshot is installed, for each product the client uses, set "
                 "the Convert and Flow custom value the engine reads from the sheet "
@@ -2036,13 +2045,15 @@ def build_steps(values):
                 "Interview Invite); roundtable uses podcast_roundtable_invite_hook_url "
                 "(workflow 09, 09-Roundtable Invite) and "
                 "podcast_roundtable_reminder_hook_url (workflow 10, 10-Roundtable "
-                "Reminder). A value that already matches the sheet is read back and not "
-                "written again. A product the client does not use is reported off and "
-                "left alone."
+                "Reminder). Always set be_featured_link to the sheet "
+                "facebook.be_featured_link, the survey link the Facebook reminder "
+                "ladders 02 and 02a put in their texts, and read it back. A value that "
+                "already matches the sheet is read back and not written again. A "
+                "product the client does not use is reported off and left alone."
             ),
             "readback": (
-                "Every custom value for a used product reads back exactly the sheet "
-                "address and none reads back missing or still holding "
+                "be_featured_link and every custom value for a used product read back "
+                "exactly the sheet value and none reads back missing or still holding "
                 "SET-AT-PROVISIONING; each unused product is reported off."
             ),
             "undo": (

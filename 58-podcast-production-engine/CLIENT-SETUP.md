@@ -172,6 +172,7 @@ address for Roundtable reminders.
 | `facebook.lead_form` | Connected lead form | nonblank |
 | `facebook.audience` | Required audience | nonblank |
 | `facebook.pixel` | Required pixel | nonblank |
+| `facebook.be_featured_link` | The survey link the Facebook reminder texts send (`be_featured_link` custom value) | https address; nonblank; not a placeholder |
 
 Brand images follow F13 sizes: 1800 by 720 pixels, 2.5 to 1, under 500 KB,
 faces and words in the middle 60 percent, one image per step, alt text on each.
@@ -295,7 +296,7 @@ already keep private.
 | 3 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
 | 4 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
 | 5 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
-| 6 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
+| 6 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses and `be_featured_link` for the Facebook reminder texts; unused products reported off. |
 | 7 | `share_fields` | auto | Check the three share kit contact fields exist: `podcast_share_square`, `podcast_share_story`, `podcast_share_caption`; stop with a clear message if not. |
 | 8 | `survey_reads` | auto | Verify `surveys.list` and `surveys.submissions.list` for this location through Skill 44's public adapter, then write the box capability record; fail when a read is not verified. |
 | 9 | `department` | auto | Materialize the podcast department agent and verify it. |
@@ -414,11 +415,16 @@ After the snapshot is installed and confirmed, the script reads the invite hook
 addresses from the sheet and, for each product the client uses, sets the Convert
 and Flow custom value in the sheet's own location and reads it back:
 
-| Product | Custom value | From this client's workflow |
+| Product | Custom value | From the sheet or this client's workflow |
 | --- | --- | --- |
 | `duo` | `podcast_guest_invite_hook_url` | 07-Guest Interview Invite (workflow 07) |
 | `roundtable` | `podcast_roundtable_invite_hook_url` | 09-Roundtable Invite (workflow 09) |
 | `roundtable` | `podcast_roundtable_reminder_hook_url` | 10-Roundtable Reminder (workflow 10) |
+| always | `be_featured_link` | the sheet `facebook.be_featured_link` |
+
+`be_featured_link` is the survey link the two Facebook reminder ladders
+(workflow 02 and 02a) put in their reminder emails (`{{custom_values.be_featured_link}}`).
+It is set and read back on every setup so those texts never hold a blank link.
 
 - A custom value that already equals the sheet address is read back and not
   written again.
@@ -428,6 +434,8 @@ and Flow custom value in the sheet's own location and reads it back:
   address.
 - A used product whose custom value reads back missing, different or still
   holding `SET-AT-PROVISIONING` fails the step, and the setup stays incomplete.
+  The same holds for `be_featured_link`: it reads back exactly the sheet
+  `facebook.be_featured_link` or the step is FAIL.
 - A product whose `used` is false is reported off and left alone; that is not a
   failure.
 - The step uses the same Location token resolution as `guest_invite.py`
