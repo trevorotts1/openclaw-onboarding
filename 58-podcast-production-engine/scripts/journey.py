@@ -48,6 +48,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -3203,6 +3204,32 @@ def _recover_dispatch(conn, action, case, db_path, state_dir):
     return _recover_resend_delivery(conn, case, job, db_path, state_dir)
 
 
+def _recover_job_lock(db_dir, job_id):
+    """Non-blocking exclusive lock for one job's recover action.
+
+    Held from the claim until the outcome is saved so two recover runs can
+    never work on the same job at once; the OS releases it if the worker dies.
+    Returns (fd, why): why is "" on success, busy or error otherwise.
+    """
+    if not job_id:
+        return None, ""
+    key = hashlib.sha256(job_id.encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(db_dir, ".recover-%s.lock" % key)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None, "error"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None, "busy"
+    return fd, ""
+
+
 def cmd_recover(conn, args):
     now_dt = _now_dt()
     now_s = _fmt(now_dt)
@@ -3228,44 +3255,66 @@ def cmd_recover(conn, args):
     if not by:
         raise _UsageError("recover needs --by (who acted)")
 
+    db_path = _resolve_db_path(args.db_path)
+    state_dir = _resolve_state_dir(args.state_dir)
+    db_dir = os.path.dirname(os.path.abspath(db_path)) or "."
     stamp = now_s
-    with _immediate(conn):
-        case = _read_case(conn, case_id)
-        if case is None:
-            raise _Refused("no such case_id: " + case_id)
-        if case["state"] == "resolved":
-            raise _Refused("case is resolved; nothing to recover: " + case_id)
-        last_action = case.get("last_action")
-        started = _parse_ts(case.get("last_action_at"))
-        outcome_prev = case.get("outcome")
-        pending = (outcome_prev is None or outcome_prev == ""
-                   or (isinstance(outcome_prev, str) and outcome_prev == "pending"))
-        if last_action in RECOVER_ACTIONS and started is not None and pending:
-            elapsed = (now_dt - started).total_seconds() / 60.0
-            if elapsed < overlap_minutes:
+    lock_fd = None
+    try:
+        with _immediate(conn):
+            case = _read_case(conn, case_id)
+            if case is None:
+                raise _Refused("no such case_id: " + case_id)
+            if case["state"] == "resolved":
+                raise _Refused("case is resolved; nothing to recover: " + case_id)
+            last_action = case.get("last_action")
+            started = _parse_ts(case.get("last_action_at"))
+            outcome_prev = case.get("outcome")
+            pending = (outcome_prev is None or outcome_prev == ""
+                       or (isinstance(outcome_prev, str) and outcome_prev == "pending"))
+            if last_action in RECOVER_ACTIONS and started is not None and pending:
+                elapsed = (now_dt - started).total_seconds() / 60.0
+                if elapsed < overlap_minutes:
+                    raise _Refused(
+                        "another recover action on case %s started %d seconds ago and has no result yet"
+                        % (case_id, int(elapsed * 60)))
+            lock_job = _text(case.get("job_id"))
+            lock_fd, lock_why = _recover_job_lock(db_dir, lock_job)
+            if lock_why == "busy":
                 raise _Refused(
-                    "another recover action on case %s started %d seconds ago and has no result yet"
-                    % (case_id, int(elapsed * 60)))
-        conn.execute(
-            "UPDATE podcast_cases SET last_action = ?, last_action_by = ?, "
-            "last_action_at = ?, outcome = 'pending', last_checked_at = ? WHERE case_id = ?",
-            (action, by, stamp, now_s, case_id),
-        )
-        claimed = _read_case(conn, case_id)
-
-    result = _recover_dispatch(conn, action, claimed,
-                               _resolve_db_path(args.db_path),
-                               _resolve_state_dir(args.state_dir))
-
-    with _immediate(conn):
-        current = _read_case(conn, case_id)
-        if (current is not None and current.get("last_action") == action
-                and current.get("last_action_at") == stamp):
+                    "another recover action is already working on job %s; nothing redone"
+                    % lock_job)
+            if lock_why:
+                raise _Refused(
+                    "cannot take the recover lock for job %s; nothing redone" % lock_job)
             conn.execute(
-                "UPDATE podcast_cases SET outcome = ?, last_checked_at = ? WHERE case_id = ?",
-                (result["outcome"][:2000], now_s, case_id),
+                "UPDATE podcast_cases SET last_action = ?, last_action_by = ?, "
+                "last_action_at = ?, outcome = 'pending', last_checked_at = ? WHERE case_id = ?",
+                (action, by, stamp, now_s, case_id),
             )
-        final = _read_case(conn, case_id)
+            claimed = _read_case(conn, case_id)
+
+        result = _recover_dispatch(conn, action, claimed, db_path, state_dir)
+
+        with _immediate(conn):
+            current = _read_case(conn, case_id)
+            if (current is not None and current.get("last_action") == action
+                    and current.get("last_action_at") == stamp):
+                conn.execute(
+                    "UPDATE podcast_cases SET outcome = ?, last_checked_at = ? WHERE case_id = ?",
+                    (result["outcome"][:2000], now_s, case_id),
+                )
+            final = _read_case(conn, case_id)
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
     out = {
         "ok": bool(result["ok"]), "command": "recover", "case_id": case_id,
         "action": action, "by": by, "status": result.get("status"),
