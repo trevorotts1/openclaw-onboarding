@@ -140,9 +140,11 @@ REF_KEYS = (
     "submission_ref", "submissionRef", "survey_submission_id",
     "surveySubmissionId",
 )
+# A lead's source id is the proof; a label like an ad name is fallback only.
+LEAD_SOURCE_ID_KEYS = ("sourceId", "source_id", "attributionSourceId")
 LEAD_SOURCE_KEYS = (
-    "source", "sourceId", "source_id", "leadSource", "lead_source",
-    "attributionSource", "lastAttributionSource", "attributionSourceId",
+    "sourceId", "source_id", "attributionSourceId", "source", "leadSource",
+    "lead_source", "attributionSource", "lastAttributionSource",
 )
 JOB_COLUMNS = (
     "job_id", "client_id", "location_id", "contact_id",
@@ -1100,21 +1102,29 @@ def _ghl_get_contact(ctx, contact_id):
     return (body if isinstance(body, dict) else {}), ""
 
 
-def _lead_source_of(contact):
+def _lead_source_detail(contact):
     for key in LEAD_SOURCE_KEYS:
         if key not in contact:
             continue
         value = contact.get(key)
         if isinstance(value, dict):
-            for sub in ("id", "sourceId", "name", "value"):
+            for sub in ("id", "sourceId", "source_id", "attributionSourceId",
+                        "name", "value"):
                 text = _text(value.get(sub))
                 if text:
-                    return text[:120]
+                    is_id = sub in ("id", "sourceId", "source_id",
+                                    "attributionSourceId")
+                    return {"text": text[:120], "is_id": is_id, "key": key}
         elif isinstance(value, (str, int)) and not isinstance(value, bool):
             text = str(value).strip()
             if text:
-                return text[:120]
-    return ""
+                return {"text": text[:120],
+                        "is_id": key in LEAD_SOURCE_ID_KEYS, "key": key}
+    return {"text": "", "is_id": False, "key": ""}
+
+
+def _lead_source_of(contact):
+    return _lead_source_detail(contact)["text"]
 
 
 def _collect_contact_targets(jobs, ledger, cases):
@@ -1158,9 +1168,11 @@ def _leads_lookup(targets):
         if contact is None:
             results[cid] = {"status": "unknown", "reason": why}
             continue
-        source = _lead_source_of(contact)
+        detail = _lead_source_detail(contact)
+        source = detail["text"]
         results[cid] = {"status": "ok", "contact_found": True,
-                        "lead_source": source, "lead_source_present": bool(source)}
+                        "lead_source": source, "lead_source_present": bool(source),
+                        "lead_source_is_id": bool(detail["is_id"])}
     return results
 
 
@@ -1436,11 +1448,17 @@ def _derive_lead_rows(b, entity, ctx, h3_time):
               None, "lead record", None, "operator")
     elif lead and lead.get("status") == "ok":
         source = lead.get("lead_source") or ""
+        source_is_id = bool(lead.get("lead_source_is_id"))
         ev = {"proof": "convert_and_flow_contact", "contact_id": cid,
               "lead_source_present": bool(source),
+              "lead_source_is_id": source_is_id,
               "lead_source": source or None, "checked_at": now_s}
-        if source:
+        if source and source_is_id:
             b.add(1, "ok", _ev(ev), now_s, NEXT_BY_HANDOFF[1], None, "engine")
+        elif source:
+            ev["proof"] = "lead_source_label_only"
+            b.add(1, "unknown", _ev(ev), None, "lead source id on the contact",
+                  None, "operator")
         else:
             b.add(1, "unknown", _ev(ev), None, "lead source id on the contact",
                   None, "operator")
