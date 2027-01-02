@@ -22,8 +22,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 _HERE = Path(__file__).resolve()
 _SCRIPTS = _HERE.parent.parent
@@ -63,6 +65,64 @@ class OverallGoodUnitTest(unittest.TestCase):
     def test_missing_result_is_not_good(self):
         self.assertIs(self.mon._overall_good({}, {"ok": True}), False)
         self.assertIs(self.mon._overall_good({"a": {}}, {"ok": True}), False)
+
+
+class MonitorClientDateUnitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mon = _load_monitor()
+
+    @staticmethod
+    def _env(**over):
+        env = dict(os.environ)
+        for key in ("PODCAST_CLIENT_TZ", "PODCAST_ENGINE_CONFIG",
+                    "PODCAST_PROVISION_LEDGER_DIR", "PODCAST_CLIENT_SLUG"):
+            env.pop(key, None)
+        env.update(over)
+        return env
+
+    def test_client_timezone_moves_the_daily_date(self):
+        now = datetime(2027, 1, 2, 2, 0, tzinfo=timezone.utc)
+        with mock.patch.dict(os.environ, self._env(PODCAST_CLIENT_TZ="America/New_York"),
+                             clear=True):
+            self.assertEqual(self.mon._client_date(now), "2027-01-01")
+
+    def test_no_client_timezone_keeps_box_local_date(self):
+        now = datetime(2027, 1, 2, 2, 0, tzinfo=timezone.utc)
+        with mock.patch.dict(os.environ, self._env(), clear=True):
+            self.assertEqual(self.mon._client_date(now), now.astimezone().date().isoformat())
+
+    def test_skill_config_client_time_zone_is_used(self):
+        now = datetime(2027, 1, 1, 20, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory(prefix="podcast-monitor-tz-") as tmp:
+            cfg = os.path.join(tmp, "podcast-engine.json")
+            Path(cfg).write_text(
+                json.dumps({"client": {"time_zone": "Asia/Tokyo"}}), encoding="utf-8"
+            )
+            with mock.patch.dict(os.environ, self._env(PODCAST_ENGINE_CONFIG=cfg),
+                                 clear=True):
+                self.assertEqual(self.mon._client_date(now), "2027-01-02")
+
+    def test_provision_ledger_timezone_is_used_when_no_other_setting(self):
+        now = datetime(2027, 1, 1, 20, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory(prefix="podcast-monitor-tz-") as tmp:
+            Path(os.path.join(tmp, "sample-slug.json")).write_text(
+                json.dumps({"facts": {"timezone": "Pacific/Kiritimati"}}),
+                encoding="utf-8",
+            )
+            env = self._env(PODCAST_CLIENT_SLUG="sample-slug",
+                            PODCAST_PROVISION_LEDGER_DIR=tmp)
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(self.mon._client_date(now), "2027-01-02")
+
+
+def _zone_with_other_date():
+    now_utc = datetime.now(timezone.utc)
+    local_date = now_utc.astimezone().date()
+    for name in ("Pacific/Kiritimati", "Pacific/Pago_Pago", "Pacific/Auckland"):
+        if now_utc.astimezone(ZoneInfo(name)).date() != local_date:
+            return name
+    return None
 
 
 class MonitorRunStatusTest(unittest.TestCase):
@@ -175,6 +235,18 @@ class MonitorRunStatusTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(status["last_good_run"], status["last_run"])
+
+    def test_daily_sweep_date_uses_client_timezone(self):
+        zone_name = _zone_with_other_date()
+        self.assertIsNotNone(zone_name, "no candidate client zone differs from box local")
+        self.env["PODCAST_CLIENT_TZ"] = zone_name
+        ok = self._script("ok_task.py", "import sys\nsys.exit(0)\n")
+        proc, status = self._run(
+            [{"name": "ok_task", "command": self._quote(ok), "timeout_seconds": 30}]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        expected = datetime.now(ZoneInfo(zone_name)).date().isoformat()
+        self.assertEqual(status["daily"]["date"], expected)
 
     def test_skipped_task_blocks_recovery_alert_check(self):
         mon = _load_monitor()

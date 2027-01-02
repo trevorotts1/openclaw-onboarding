@@ -120,6 +120,85 @@ def _parse_iso(value):
     return dt.astimezone(timezone.utc)
 
 
+def _zone_from_config(cfg):
+    """Client time zone from a skill config dict (top level or podcast_engine)."""
+    if not isinstance(cfg, dict):
+        return ""
+    nodes = [cfg]
+    if isinstance(cfg.get("podcast_engine"), dict):
+        nodes.append(cfg["podcast_engine"])
+    for node in nodes:
+        holders = [node]
+        if isinstance(node.get("client"), dict):
+            holders.append(node["client"])
+        for holder in holders:
+            for key in ("time_zone", "timezone"):
+                value = holder.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
+def _client_settings_zone():
+    """Client's IANA zone from client settings, else "" when none is recorded.
+
+    Sources: the skill config client.time_zone, then the provision ledger
+    facts.timezone for this box's PODCAST_CLIENT_SLUG.
+    """
+    path = (os.environ.get("PODCAST_ENGINE_CONFIG") or "").strip()
+    if not path:
+        for name in ("podcast-engine.yaml", "podcast-engine.yml",
+                     "podcast-engine.json", "config.yaml", "config.json"):
+            candidate = os.path.join(_skill_root(), "config", name)
+            if os.path.exists(candidate):
+                path = candidate
+                break
+    if path and os.path.exists(path):
+        if path.lower().endswith((".yaml", ".yml")):
+            try:
+                import yaml
+                with open(path, "r", encoding="utf-8") as fh:
+                    cfg = yaml.safe_load(fh)
+            except Exception:
+                cfg = None
+        else:
+            cfg = _read_json(path, None)
+        zone = _zone_from_config(cfg)
+        if zone:
+            return zone
+    slug = (os.environ.get("PODCAST_CLIENT_SLUG") or "").strip()
+    ledger_dir = (os.environ.get("PODCAST_PROVISION_LEDGER_DIR")
+                  or os.environ.get("PODCAST_LEDGER_DIR")
+                  or "/tmp/podcast-provision")
+    if slug and "/" not in slug and "\\" not in slug and slug not in (".", ".."):
+        ledger = _read_json(os.path.join(ledger_dir, slug + ".json"), {})
+        facts = ledger.get("facts") if isinstance(ledger, dict) else None
+        if isinstance(facts, dict) and isinstance(facts.get("timezone"), str):
+            return facts["timezone"].strip()
+    return ""
+
+
+def _client_timezone():
+    """The client's own IANA time zone from client settings, or None (box local)."""
+    name = (os.environ.get("PODCAST_CLIENT_TZ") or "").strip() or _client_settings_zone()
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        sys.stderr.write(
+            "podcast_monitor: client time zone %r is not a known IANA zone; "
+            "using the box local day\n" % name
+        )
+        return None
+
+
+def _client_date(now_dt):
+    """The calendar date of now_dt in the client's own time zone when one is set."""
+    return now_dt.astimezone(_client_timezone()).date().isoformat()
+
+
 def _fmt_number(value):
     try:
         f = float(value)
@@ -772,7 +851,7 @@ def _prior_day_totals(previous_daily, today):
 
 
 def _daily_sweep(db_path, tasks, script_dir, env, previous_daily, now_dt):
-    today = now_dt.astimezone().date().isoformat()
+    today = _client_date(now_dt)
     if (
         isinstance(previous_daily, dict)
         and previous_daily.get("date") == today
