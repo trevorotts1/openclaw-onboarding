@@ -1869,7 +1869,7 @@
       ],
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ { ok: false, reason: 'publish_readback_failed', detail: 'The episode was created but the post-publish readback failed its media/description assertions; the episode was rolled back. ' + JSON.stringify($json).slice(0, 500) } }}",
+        "responseBody": "={{ (() => {\n  const rb = $('Podbean  --  Rollback Unpublish Created Episode').first().json || {};\n  const code = Number(rb.statusCode);\n  const rbBody = rb.body && typeof rb.body === 'object' ? rb.body : {};\n  const rbStatus = String((rbBody.episode && rbBody.episode.status) || rbBody.status || '').toLowerCase();\n  const confirmed = code >= 200 && code < 300 && (rbStatus === '' || rbStatus === 'draft');\n  const note = confirmed\n    ? 'the rollback to draft was confirmed (HTTP ' + code + '), so the episode is off the live feed'\n    : 'the rollback was NOT confirmed (HTTP ' + (isNaN(code) ? 'no response' : code) + '), so the episode may still be public';\n  return { ok: false, reason: 'publish_readback_failed', rolled_back: confirmed, detail: 'The episode was created but the post-publish readback failed its media/description assertions; ' + note + '. ' + JSON.stringify($('Readback Verdict  --  Assert Media + Description').first().json).slice(0, 500) };\n})() }}",
         "options": {
           "responseCode": 500
         }
@@ -1929,7 +1929,7 @@
           "mappingMode": "defineBelow",
           "value": {
             "status": "failed",
-            "reason": "={{ JSON.stringify($json).slice(0, 500) }}"
+            "reason": "={{ JSON.stringify($('Readback Verdict  --  Assert Media + Description').first().json).slice(0, 500) }}"
           }
         },
         "options": {}
@@ -2556,21 +2556,6 @@
             "node": "Podbean  --  Rollback Unpublish Created Episode",
             "type": "main",
             "index": 0
-          },
-          {
-            "node": "Gmail  --  Readback Failed Notification",
-            "type": "main",
-            "index": 0
-          },
-          {
-            "node": "Respond  --  Publish Readback Failed",
-            "type": "main",
-            "index": 0
-          },
-          {
-            "node": "Idempotency  --  Mark Failed (Readback)",
-            "type": "main",
-            "index": 0
           }
         ]
       ]
@@ -2580,6 +2565,27 @@
         [
           {
             "node": "Set Upload Keys  --  Assemble Publish Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Podbean  --  Rollback Unpublish Created Episode": {
+      "main": [
+        [
+          {
+            "node": "Respond  --  Publish Readback Failed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gmail  --  Readback Failed Notification",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Idempotency  --  Mark Failed (Readback)",
             "type": "main",
             "index": 0
           }

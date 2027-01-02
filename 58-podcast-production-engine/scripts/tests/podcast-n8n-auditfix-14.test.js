@@ -23,4 +23,32 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(guard({ ...base, type: 'private' }).guard_ok, false);
   assert.strictEqual(guard({ ...base, status: 'draft' }).guard_ok, false);
 }
+// Readback failure: the response claims a rollback only when the rollback call
+// was confirmed; otherwise it says the episode may still be public.
+{
+  const [w, N] = load('podbean-publish.workflow.json');
+  const expr = N['Respond  --  Publish Readback Failed'].parameters.responseBody;
+  const fn = new Function('$', 'return ' + expr.replace(/^=\{\{/, '').replace(/\}\}$/, ''));
+  const run = (rollback) => fn((name) => ({
+    first: () => ({ json: name.startsWith('Podbean  --  Rollback')
+      ? rollback
+      : { episode: { id: 'E1' }, readback_errors: ['readback: logo is empty'] } })
+  }));
+  const unconfirmed = run({ statusCode: 500, body: {} });
+  assert.strictEqual(unconfirmed.rolled_back, false);
+  assert.ok(unconfirmed.detail.includes('may still be public'));
+  assert.ok(!/rolled back|rollback to draft was confirmed/i.test(unconfirmed.detail));
+  const timedOut = run({});
+  assert.strictEqual(timedOut.rolled_back, false);
+  assert.ok(timedOut.detail.includes('may still be public'));
+  const confirmed = run({ statusCode: 200, body: { episode: { status: 'draft' } } });
+  assert.strictEqual(confirmed.rolled_back, true);
+  assert.ok(confirmed.detail.includes('confirmed'));
+  const stillLive = run({ statusCode: 200, body: { episode: { status: 'publish' } } });
+  assert.strictEqual(stillLive.rolled_back, false);
+  assert.ok(stillLive.detail.includes('may still be public'));
+  const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
+  assert.deepStrictEqual(tg('IF  --  Readback Passed', 1), ['Podbean  --  Rollback Unpublish Created Episode']);
+  assert.ok(tg('Podbean  --  Rollback Unpublish Created Episode').includes('Respond  --  Publish Readback Failed'));
+}
 console.log('selftest_auditfix14: all checks passed');
