@@ -38,6 +38,7 @@ Existing helpers the path calls (no second implementation of any of them):
 | `scripts/caf/field_layer/resolver.py` | Location token resolution for the invite hook custom values (same rail as `guest_invite.py`). |
 | `scripts/revoke-podcast-client.sh` | Undo of the client's created bindings. |
 | `config/podcast-snapshot-registry.json` | The recorded current master version and snapshot id. |
+| `shared-utils/cc_paths.py` | Finds the Command Center checkout whose `.env.local` gets `PODCAST_GUEST_HELP_PHONE`. |
 
 ## 2. Gates and rules that stay in force
 
@@ -160,7 +161,7 @@ address for Roundtable reminders.
 | `models.writing` | The client's writing model, provider-qualified | `openrouter/...`, `ollama/...` or `gemini/...` |
 | `models.judge` | The client's judge model | must differ from the writing model |
 | `brand.legal_name` | Legal name for the surveys | nonblank |
-| `brand.help_phone` | Help phone for the surveys | at least 7 digits; digits, spaces, hyphens, leading plus |
+| `brand.help_phone` | Help phone for the surveys and the guest receipt page | at least 7 digits; digits, spaces, hyphens, leading plus |
 | `brand.images[]` | One image per survey step: `slot`, `file`, `alt_text` | `slot` in `welcome`, `style_choice`, `story_step`, `cover_picture`, `finish`, every slot present; JPG or PNG; alt text nonblank |
 | `sender.sender_name` | Approved sender for workflows 04 and 06 | nonblank |
 | `sender.sign_off` | Approved sign-off for workflows 04 and 06 | nonblank |
@@ -270,23 +271,24 @@ already keep private.
 | # | Step id | Kind | What it does |
 | --- | --- | --- | --- |
 | 1 | `releases` | manual | Update the box and Command Center to the checked releases by their normal updaters; record existing versions and private settings. |
-| 2 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
-| 3 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
-| 4 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
-| 5 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
-| 6 | `department` | auto | Materialize the podcast department agent and verify it. |
-| 7 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
-| 8 | `activation_health` | auto | Check all four activation layers. |
-| 9 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
-| 10 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
-| 11 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
-| 12 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
-| 13 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
-| 14 | `journey_sweep` | auto | `journey.py sweep`. |
-| 15 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
-| 16 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
-| 17 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 18 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 2 | `guest_help_phone` | auto | Write `brand.help_phone` to `PODCAST_GUEST_HELP_PHONE` in the Command Center `.env.local` and read it back. |
+| 3 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
+| 4 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
+| 5 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
+| 6 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
+| 7 | `department` | auto | Materialize the podcast department agent and verify it. |
+| 8 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
+| 9 | `activation_health` | auto | Check all four activation layers. |
+| 10 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
+| 11 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
+| 12 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
+| 13 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
+| 14 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
+| 15 | `journey_sweep` | auto | `journey.py sweep`. |
+| 16 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
+| 17 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
+| 18 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
+| 19 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -301,7 +303,25 @@ the checked releases, and the recorded private settings match.
 
 Undo: restore the versions from the private pre-update record.
 
-### 2. preflight_roster (auto, read only)
+### 2. guest_help_phone (auto)
+
+Writes the sheet `brand.help_phone` as `PODCAST_GUEST_HELP_PHONE` in the Command
+Center `.env.local` (the Command Center checkout comes from `CC_APP_DIR`, then
+`shared-utils/cc_paths.py`), keeping every other line, and reads it back. The
+guest receipt page reads that setting for its Get help contact.
+
+Read-back: the `.env.local` line `PODCAST_GUEST_HELP_PHONE` equals the sheet
+`brand.help_phone`. An equal existing value is read back and not rewritten. A
+missing Command Center checkout or `.env.local`, or a value that does not read
+back, fails the step and the setup stays incomplete.
+
+The running Command Center loads `.env.local` at its next normal start; never
+restart it by hand.
+
+Undo: restore the prior `PODCAST_GUEST_HELP_PHONE` line in the Command Center
+`.env.local`, or remove the line.
+
+### 3. preflight_roster (auto, read only)
 
 Reads every row of `podcast_publish_roster` (all pages; a missing cursor or a
 non-200 is an error, never an empty list). Refuses before provisioning when:
@@ -312,7 +332,7 @@ non-200 is an error, never an empty list). Refuses before provisioning when:
 - this client already has a row that is not in good standing;
 - this client already has a row naming a channel that is not in the sheet.
 
-### 3. provision (auto)
+### 4. provision (auto)
 
 Exact command the script runs:
 
@@ -332,7 +352,7 @@ provisioner without a clean read-back is FAIL.
 Undo: `scripts/revoke-podcast-client.sh` for this client. A snapshot push has
 no automatic recall.
 
-### 4. snapshot_readback (manual)
+### 5. snapshot_readback (manual)
 
 A snapshot request is not completion. Confirm the actual import: the imported
 revision in the destination location matches the checked master (the sheet's
@@ -355,7 +375,7 @@ them without writing. Keep the evidence private.
 Undo: restore the prior snapshot revision from the private record and verify
 before releasing.
 
-### 5. invite_hooks (auto)
+### 6. invite_hooks (auto)
 
 After the snapshot is installed and confirmed, the script reads the invite hook
 addresses from the sheet and, for each product the client uses, sets the Convert
@@ -383,7 +403,7 @@ and Flow custom value in the sheet's own location and reads it back:
 - Undo: set each changed custom value back to the prior value recorded privately
   before this step, or clear it in Convert and Flow.
 
-### 6. department (auto)
+### 7. department (auto)
 
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --client-slug <slug> --prime-session
@@ -393,7 +413,7 @@ The first `--verify` is the resume check: exit 0 means already materialized and
 the install is skipped. The install must exit 0 AND the second `--verify` must
 exit 0.
 
-### 7. hook (auto)
+### 8. hook (auto)
 
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --client-slug <slug>
@@ -403,14 +423,14 @@ Same resume rule: an already-registered route passes the first `--verify` and
 is skipped; otherwise the register must exit 0 AND the second `--verify` must
 exit 0.
 
-### 8. activation_health (auto)
+### 9. activation_health (auto)
 
     python3 58-podcast-production-engine/scripts/guard-activation-health.py --client-slug <slug> --json
 
 Exit 0 means all four layers are present. The JSON goes to the private
 receipts only.
 
-### 9. trial_receipt (manual)
+### 10. trial_receipt (manual)
 
 In the authorized trial (Trevor's own Mac first) confirm all four layers, that
 the running gateway loaded the route, that the `podcast_intake_webhook_url`
@@ -420,7 +440,7 @@ exists. The provisioner can prime a session, send a probe and run a smoke
 check; never run it in this build or on an unapproved target. Never print
 secrets and never restart the gateway by hand.
 
-### 10. models (auto)
+### 11. models (auto)
 
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --check
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <writing> --judge <judge>
@@ -438,7 +458,7 @@ for both tiers.
 Also confirm Drama 3 access, plan and voice capacity for the client's own
 Fish Audio account, using the client's own private storage and credentials.
 
-### 11. survey_fill (manual)
+### 12. survey_fill (manual)
 
 Fill both surveys with the brand images at F13 sizes, the legal name and the
 help phone. Fill workflows 04 and 06 with the approved sender and sign-off.
@@ -451,14 +471,14 @@ sender and sign-off match the sheet; one ready message only; the
 `podcast_delivery_hold` check and the receipt steps are present; 07 and 09 to
 11 are still Draft; F28 and the voice paths are off.
 
-### 12. fb_inspect (auto, read only)
+### 13. fb_inspect (auto, read only)
 
     python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id>
 
 No `--execute` and no `--fb-*` values are passed: this is the read-only report
 for the explicit location. It does not add lead triggers.
 
-### 13. facebook_triggers (manual)
+### 14. facebook_triggers (manual)
 
 In the authorized workflow builder select the connected page and form on 02,
 02a and 03. Remove trigger placeholders only after confirmation. Check the
@@ -466,11 +486,11 @@ survey trigger on 01a. Confirm the required actions before any authorized
 activation of the new copies. Keep old copies in Draft, ads off and traffic
 held.
 
-### 14. journey_sweep (auto)
+### 15. journey_sweep (auto)
 
     python3 58-podcast-production-engine/scripts/journey.py sweep
 
-### 15. monitor_run (auto)
+### 16. monitor_run (auto)
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
@@ -478,14 +498,14 @@ Exit 0 AND `monitor-status.json` beside the job database with a fresh
 `last_run`. Check the task results and freshness; a failed read is never a
 healthy check.
 
-### 16. rollout_record (auto)
+### 17. rollout_record (auto)
 
     python3 58-podcast-production-engine/scripts/rollout_record.py
 
 Writes `rollout-record.json` beside the job database and keeps a private copy
 in the receipts.
 
-### 17. alarm_enrollment (manual)
+### 18. alarm_enrollment (manual)
 
 Enroll this box in the fleet alarm (F47) and confirm one independent check-in
 returns this box's fresh monitor status. F47 is a separate follow-up build; if
@@ -493,7 +513,7 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 18. survey_links (manual, last, after G10)
+### 19. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -630,6 +650,8 @@ After `journey_sweep`, `monitor_run` and `rollout_record`:
   checked", "Last episode activity") and Needs attention is honest about
   Unknown versus zero.
 - One fresh check-in exists for this box in the fleet alarm (F47).
+- The Command Center `.env.local` holds `PODCAST_GUEST_HELP_PHONE` equal to the
+  sheet help phone, so the guest receipt page shows the show's help contact.
 - `rollout-record.json` is written beside the job database and a private copy
   is saved.
 - No survey link has been switched yet. That is the last step. No switch runs
@@ -686,6 +708,8 @@ Per-step undo is in the steps table and each step above.
 - No snapshot push, no account push, no link switch.
 - No custom value outside the three invite hook names, and only in the sheet's
   own Convert and Flow location.
+- No Command Center change beyond the one `PODCAST_GUEST_HELP_PHONE` line in
+  its `.env.local`.
 - No second five-minute schedule and no gateway restart by hand.
 - No secret, token, key or client value in Git; no secret printed.
 - No root run.

@@ -78,6 +78,10 @@ HOOK_CUSTOM_VALUES = (
 )
 PLACEHOLDER_MARK = "SET-AT-PROVISIONING"
 
+# The guest receipt page (F35) reads its help contact from the Command Center
+# process env, which the Command Center loads from its .env.local at boot.
+GUEST_HELP_PHONE_ENV = "PODCAST_GUEST_HELP_PHONE"
+
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
 SHOW_SLUG_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,30}$")
@@ -865,6 +869,151 @@ def _run_activation_health(ctx):
 
 
 # --------------------------------------------------------------------------- #
+# Command Center service env: the guest receipt page reads its help contact
+# from PODCAST_GUEST_HELP_PHONE, which the Command Center loads from its own
+# .env.local at its next normal start.
+# --------------------------------------------------------------------------- #
+def _shared_utils_root():
+    roots = [*Path(__file__).resolve().parents,
+             Path.home() / ".openclaw" / "skills",
+             Path("/data/.openclaw/skills")]
+    for root in roots:
+        if (root / "shared-utils" / "service_env.py").is_file():
+            return root
+    return None
+
+
+def _cc_app_dir():
+    """The Command Center checkout: CC_APP_DIR, then shared-utils/cc_paths.py."""
+    env = os.environ.get("CC_APP_DIR", "").strip()
+    if env and os.path.isdir(os.path.expanduser(env)):
+        return Path(os.path.expanduser(env))
+    root = _shared_utils_root()
+    if root is not None:
+        import importlib.util
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "cc_paths", str(root / "shared-utils" / "cc_paths.py")
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            found = module.cc_dir()
+        except Exception:
+            found = None
+        if found is not None and os.path.isdir(str(found)):
+            return Path(str(found))
+    for candidate in (Path.home() / "projects" / "command-center",
+                      Path("/data/projects/command-center")):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _env_value(text, key):
+    """The last literal value of KEY in a dotenv-style file, or an empty string."""
+    value = ""
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        name, raw = stripped.split("=", 1)
+        if name.strip() != key:
+            continue
+        raw = raw.strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+            raw = raw[1:-1]
+        value = raw
+    return value
+
+
+def _env_text_with_value(text, key, value):
+    """Env file text with KEY=value set once; every other line stays in order."""
+    lines = (text or "").split("\n")
+    assignment = "%s=%s" % (key, value)
+    out, done = [], False
+    for line in lines:
+        stripped = line.strip()
+        if (stripped and not stripped.startswith("#") and "=" in stripped
+                and stripped.split("=", 1)[0].strip() == key):
+            if not done:
+                out.append(assignment)
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        if out and out[-1] == "":
+            out.insert(len(out) - 1, assignment)
+        else:
+            out.append(assignment)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _atomic_private_write(path, text):
+    """Write text through a temp file in the same folder, mode 600."""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=folder, prefix="." + os.path.basename(path) + ".", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _run_guest_help_phone(ctx):
+    """Write the sheet help phone into the Command Center env and read it back."""
+    phone = ctx["values"]["brand"]["help_phone"].strip()
+    app = _cc_app_dir()
+    if app is None:
+        return (
+            "FAIL",
+            "the Command Center checkout was not found, so PODCAST_GUEST_HELP_PHONE "
+            "is not set and the guest receipt page has no help phone",
+        )
+    env_path = os.path.join(str(app), ".env.local")
+    if not os.path.isfile(env_path):
+        return (
+            "FAIL",
+            "the Command Center service env file .env.local is missing, so "
+            "PODCAST_GUEST_HELP_PHONE is not set",
+        )
+    try:
+        with open(env_path, "r", encoding="utf-8") as fh:
+            before = fh.read()
+    except OSError:
+        return "FAIL", "the Command Center service env file .env.local could not be read"
+    wrote = _env_value(before, GUEST_HELP_PHONE_ENV) != phone
+    if wrote:
+        try:
+            _atomic_private_write(
+                env_path, _env_text_with_value(before, GUEST_HELP_PHONE_ENV, phone)
+            )
+        except OSError as exc:
+            return (
+                "FAIL",
+                "the Command Center env file could not be written (%s)" % type(exc).__name__,
+            )
+    try:
+        with open(env_path, "r", encoding="utf-8") as fh:
+            after = fh.read()
+    except OSError:
+        return "FAIL", "the Command Center env file could not be read back"
+    if _env_value(after, GUEST_HELP_PHONE_ENV) != phone:
+        return "FAIL", "PODCAST_GUEST_HELP_PHONE did not read back equal to the sheet help phone"
+    if wrote:
+        return "OK", "set and read back PODCAST_GUEST_HELP_PHONE in the Command Center env"
+    return "OK", "PODCAST_GUEST_HELP_PHONE already matched the sheet help phone and was read back"
+
+
+# --------------------------------------------------------------------------- #
 # Convert and Flow custom values for the invite hooks (after the snapshot)
 # --------------------------------------------------------------------------- #
 GHL_BASE = "https://services.leadconnectorhq.com"
@@ -1225,6 +1374,27 @@ def build_steps(values):
                 "against the checked releases; confirm the recorded private settings match."
             ),
             "undo": "Restore the versions from the private pre-update record.",
+        },
+        {
+            "id": "guest_help_phone",
+            "kind": "auto",
+            "title": "Set the guest receipt help phone in the Command Center env",
+            "does": (
+                "Write the sheet brand.help_phone as PODCAST_GUEST_HELP_PHONE in the "
+                "Command Center .env.local, the setting the guest receipt page reads, "
+                "keeping every other line, then read it back. The running Command Center "
+                "picks it up at its next normal start; never restart it by hand."
+            ),
+            "readback": (
+                "The Command Center .env.local reads back PODCAST_GUEST_HELP_PHONE equal "
+                "to the sheet brand.help_phone; an equal existing value is read back and "
+                "not written again."
+            ),
+            "undo": (
+                "Restore the prior PODCAST_GUEST_HELP_PHONE line in the Command Center "
+                ".env.local, or remove the line."
+            ),
+            "run": _run_guest_help_phone,
         },
         {
             "id": "preflight_roster",
