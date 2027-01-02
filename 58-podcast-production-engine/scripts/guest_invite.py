@@ -285,6 +285,28 @@ def _invitation_row(conn, invitation_id):
         raise InviteError("invitation not found: %s" % invitation_id)
     return dict(row)
 
+def _undelivered_replacement(conn, invitation):
+    """The fresh row a replace created when sending it failed, or None.
+
+    invitation replace marks the old row `replaced` and creates the fresh row in
+    state `created` at the same moment; _deliver moves it to `sent` only after
+    the webhook accepts the post. The newest `created` row for the same job,
+    guest and purpose is therefore the link that never arrived."""
+    if _clean(invitation.get("state")).lower() != "replaced":
+        return None
+    try:
+        row = conn.execute(
+            "SELECT * FROM podcast_invitations "
+            "WHERE job_id = ? AND contact_id = ? AND purpose = ? "
+            "ORDER BY created_at DESC, invitation_id DESC LIMIT 1",
+            (invitation.get("job_id"), invitation.get("contact_id"),
+             invitation.get("purpose"))).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None or _clean(row["state"]).lower() != "created":
+        return None
+    return dict(row)
+
 # ---------------------------------------------------------------------------
 # Convert and Flow client (Location Private Integration Token, public rail)
 # ---------------------------------------------------------------------------
@@ -645,11 +667,20 @@ def _requeue_and_deliver(action, invitation_id, guest_requested=False):
         invitation = _invitation_row(conn, invitation_id)
         job = _job_row(conn, invitation.get("job_id"))
         client = _make_client(job.get("location_id"))
+        # A send that failed after a replace leaves the fresh row in state
+        # created: the old link is dead and the new one never arrived. Retrying
+        # the old row completes that one undelivered send; a row still created
+        # has never been delivered, so the time checks do not hold it back.
+        pending = _undelivered_replacement(conn, invitation)
+        if pending is not None:
+            invitation = pending
+        invitation_id = _clean(invitation.get("invitation_id"))
         hook_url = _invite_hook_url(client, invitation.get("product"))
         # The three checks run against the named invitation BEFORE a fresh token
         # is minted, so a finished invitation or a recent send changes nothing.
-        refusal = _pre_send_refusal(client, invitation,
-                                    guest_requested=guest_requested, conn=conn)
+        refusal = _pre_send_refusal(
+            client, invitation, guest_requested=guest_requested, conn=conn,
+            check_time=_clean(invitation.get("state")).lower() != "created")
     finally:
         conn.close()
     if refusal:
