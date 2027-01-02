@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import tempfile
 import threading
@@ -136,6 +137,9 @@ class CreditAndCostTest(_EnvIsolated):
         run.model = "drama-3"
         run.turns_raw_dir = self.tmp.name
         run.turns_wav_dir = self.tmp.name
+        run.work_dir = self.tmp.name
+        run.per_byte = 0.00005
+        run.per_million = 50.0
         return run
 
     def test_402_stops_at_once_with_its_own_result(self):
@@ -178,14 +182,36 @@ class CreditAndCostTest(_EnvIsolated):
         finally:
             MV.cost_ledger = real_ledger
         pre = captured[0]
-        self.assertEqual(pre[0], "precheck")
+        self.assertIn("precheck", pre)
+        self.assertIn("--cost-model", pre)
         self.assertIn("tts", pre)
         self.assertEqual(pre[pre.index("--units") + 1], "200")
         self.assertEqual(pre[pre.index("--model") + 1], "fish-audio/drama-3")
         rec = captured[1]
-        self.assertEqual(rec[0], "record")
+        self.assertIn("record", rec)
+        self.assertIn("--cost-model", rec)
         self.assertEqual(rec[rec.index("--units") + 1], "1234")
         self.assertEqual(rec[rec.index("--model") + 1], "fish-audio/drama-3")
+
+    def test_real_ledger_records_tts_at_the_real_price(self):
+        state = tempfile.mkdtemp(prefix="mv-ledger-")
+        saved = os.environ.get("PODCAST_ENGINE_STATE_DIR")
+        os.environ["PODCAST_ENGINE_STATE_DIR"] = state
+        try:
+            run = self._bare_run()
+            override = run._tts_cost_model_path()
+            rc, detail = MV.cost_ledger([
+                "--cost-model", override, "record", "--client", "client-1",
+                "--episode-id", "job-1", "--kind", "tts", "--units", "10000",
+                "--model", "fish-audio/drama-3",
+            ])
+        finally:
+            if saved is None:
+                os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+            else:
+                os.environ["PODCAST_ENGINE_STATE_DIR"] = saved
+        self.assertEqual(rc, 0, detail)
+        self.assertAlmostEqual(json.loads(detail)["recorded_usd"], 0.5)
 
     def test_tts_precheck_refusal_blocks_before_any_request(self):
         run = self._bare_run()

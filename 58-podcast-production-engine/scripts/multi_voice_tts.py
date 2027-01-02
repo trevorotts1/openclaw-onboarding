@@ -1241,6 +1241,30 @@ class MultiVoiceRun:
         self.client_id = ""
 
     # -- stop / progress helpers -------------------------------------------
+    def _tts_cost_model_path(self):
+        """A cost-model override holding the real Fish Audio price per byte
+        from voice-rules/cost-model, so the ledger counts TTS spend at that
+        price whatever shape its own config reader expects."""
+        path = os.path.join(self.work_dir, "tts-cost-model.json")
+        row = tts_model_key(self.model)
+        per_byte = float(self.per_byte)
+        per_million = float(self.per_million)
+        payload = {
+            "usd_per_tts_char": {"default": per_byte, row: per_byte},
+            "tts_fish_audio": {row: {"per_utf8_byte": per_byte,
+                                     "per_1m_utf8_bytes": per_million}},
+            "podcast_engine": {"cost_model": {"tts_fish_audio": {
+                row: {"per_utf8_byte": per_byte,
+                      "per_1m_utf8_bytes": per_million}}}},
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True)
+            return path
+        except OSError as exc:
+            warn("could not write TTS cost model override: %s" % exc)
+            return None
+
     def _ledger_tts_precheck(self):
         """Ask the cost ledger before any Fish Audio request. Returns an exit
         code when the spend is refused, else None."""
@@ -1248,11 +1272,16 @@ class MultiVoiceRun:
             warn("job row has no client_id; Fish Audio cost precheck skipped")
             return None
         units = self.first_pass_bytes * self.max_tries
-        rc, detail = cost_ledger([
+        args = []
+        override = self._tts_cost_model_path()
+        if override:
+            args += ["--cost-model", override]
+        args += [
             "precheck", "--client", self.client_id, "--episode-id", self.job_id,
             "--kind", "tts", "--units", str(units),
             "--model", tts_model_key(self.model),
-        ])
+        ]
+        rc, detail = cost_ledger(args)
         if rc in (0, 2):
             return None
         if rc == 127:
@@ -1267,12 +1296,17 @@ class MultiVoiceRun:
         """Record the Fish Audio bytes actually sent at the configured price."""
         if not self.client_id or self.bytes_sent <= 0:
             return
-        rc, detail = cost_ledger([
+        args = []
+        override = self._tts_cost_model_path()
+        if override:
+            args += ["--cost-model", override]
+        args += [
             "record", "--client", self.client_id, "--episode-id", self.job_id,
             "--kind", "tts", "--units", str(self.bytes_sent),
             "--model", tts_model_key(self.model),
             "--note", "multi_voice_tts %d turn(s)" % len(self.turns),
-        ])
+        ]
+        rc, detail = cost_ledger(args)
         if rc not in (0, 2):
             warn("podcast-cost-ledger.py record returned exit %s: %s"
                  % (rc, detail[-300:]))

@@ -105,7 +105,16 @@ cost_ledger() {
   if [[ -z "$LEDGER_CLIENT" || ! -f "$COST_LEDGER" ]]; then
     return 0
   fi
-  if [[ -n "${PODCAST_JOB_ID:-}" ]]; then
+  if [[ -n "${TTS_COST_MODEL:-}" && -f "$TTS_COST_MODEL" ]]; then
+    if [[ -n "${PODCAST_JOB_ID:-}" ]]; then
+      python3 "$COST_LEDGER" --cost-model "$TTS_COST_MODEL" "$sub" --client "$LEDGER_CLIENT" \
+        --episode-id "$PODCAST_JOB_ID" --kind tts --units "$units" \
+        --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+    else
+      python3 "$COST_LEDGER" --cost-model "$TTS_COST_MODEL" "$sub" --client "$LEDGER_CLIENT" \
+        --kind tts --units "$units" --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+    fi
+  elif [[ -n "${PODCAST_JOB_ID:-}" ]]; then
     python3 "$COST_LEDGER" "$sub" --client "$LEDGER_CLIENT" \
       --episode-id "$PODCAST_JOB_ID" --kind tts --units "$units" \
       --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
@@ -273,19 +282,6 @@ if [[ -z "${SCRIPT_TEXT// }" ]]; then
   exit 2
 fi
 
-# --- Cost precheck before any request ---
-if [[ -n "$LEDGER_CLIENT" && -f "$COST_LEDGER" ]]; then
-  SCRIPT_BYTES="$(printf '%s' "$SCRIPT_TEXT" | wc -c | tr -d '[:space:]')"
-  PRECHECK_UNITS=$(( SCRIPT_BYTES * MAX_RETRIES ))
-  PRECHECK_RC=0
-  cost_ledger precheck "$PRECHECK_UNITS" || PRECHECK_RC=$?
-  if [[ "$PRECHECK_RC" -ne 0 && "$PRECHECK_RC" -ne 2 ]]; then
-    err "REFUSED: podcast-cost-ledger.py precheck blocked this render (ledger exit ${PRECHECK_RC})."
-    err "  Nothing was sent to Fish Audio and nothing was billed."
-    exit 7
-  fi
-fi
-
 # --- Resolve the output filename (client name FIRST, then episode title) ---
 if [[ -z "$OUTPUT_MP3" ]]; then
   if [[ -n "$CLIENT_NAME" && -n "$EPISODE_TITLE" ]]; then
@@ -314,6 +310,49 @@ log "API endpoint:  $FISH_API_ENDPOINT"
 # --- Working directory ---
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+
+# Real TTS price from the skill config (voice-rules.json for drama-3, else
+# cost-model.json), so the ledger counts Fish Audio spend at that price.
+TTS_COST_MODEL="$WORKDIR/tts-cost-model.json"
+python3 - "$SCRIPT_DIR/.." "$MODEL" "$TTS_COST_MODEL" <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+skill_root, model, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+per_byte = None
+if model == "drama-3":
+    try:
+        vr = json.load(open(os.path.join(skill_root, "config", "voice-rules.json"), encoding="utf-8"))
+        per_byte = float(vr["podcast_engine"]["voice_rules"]["voice_price_usd_per_million_utf8_bytes"]) / 1000000.0
+    except (OSError, ValueError, KeyError, TypeError):
+        per_byte = None
+if per_byte is None:
+    try:
+        cm = json.load(open(os.path.join(skill_root, "config", "cost-model.json"), encoding="utf-8"))
+        per_byte = float(cm["podcast_engine"]["cost_model"]["tts_fish_audio"]["fish-audio/" + model]["per_utf8_byte"])
+    except (OSError, ValueError, KeyError, TypeError):
+        per_byte = None
+if per_byte is not None:
+    key = "fish-audio/" + model
+    row = {"per_utf8_byte": per_byte, "per_1m_utf8_bytes": per_byte * 1000000.0}
+    payload = {
+        "usd_per_tts_char": {"default": per_byte, key: per_byte},
+        "tts_fish_audio": {key: row},
+        "podcast_engine": {"cost_model": {"tts_fish_audio": {key: row}}},
+    }
+    open(out_path, "w", encoding="utf-8").write(json.dumps(payload))
+PYEOF
+
+# --- Cost precheck before any request ---
+if [[ -n "$LEDGER_CLIENT" && -f "$COST_LEDGER" ]]; then
+  SCRIPT_BYTES="$(printf '%s' "$SCRIPT_TEXT" | wc -c | tr -d '[:space:]')"
+  PRECHECK_UNITS=$(( SCRIPT_BYTES * MAX_RETRIES ))
+  PRECHECK_RC=0
+  cost_ledger precheck "$PRECHECK_UNITS" || PRECHECK_RC=$?
+  if [[ "$PRECHECK_RC" -ne 0 && "$PRECHECK_RC" -ne 2 ]]; then
+    err "REFUSED: podcast-cost-ledger.py precheck blocked this render (ledger exit ${PRECHECK_RC})."
+    err "  Nothing was sent to Fish Audio and nothing was billed."
+    exit 7
+  fi
+fi
 
 # --- Segment the script at natural beat boundaries ---
 # Splitting rule: prefer paragraph breaks (a blank line, the Final Draft natural

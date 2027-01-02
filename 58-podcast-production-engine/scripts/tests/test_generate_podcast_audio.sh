@@ -271,6 +271,37 @@ else
   fail=1
 fi
 
+# --- Test 8: spend is recorded through the ledger at the real 50 dollars per
+# million bytes price ---
+LEDGER_STATE="$WORK/ledger-state"
+mkdir -p "$LEDGER_STATE"
+LEDGER_RC=0
+run_script "$WORK/ledger.mp3" PODCAST_CLIENT_ID="fixture-client" \
+  PODCAST_ENGINE_STATE_DIR="$LEDGER_STATE" || LEDGER_RC=$?
+if [[ "$LEDGER_RC" -ne 0 ]]; then
+  echo "FAIL: ledger metering run exited $LEDGER_RC"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+elif python3 - "$LEDGER_STATE" "$SCRIPT_FILE" <<'PYEOF'
+import glob, json, os, sys
+state, script_file = sys.argv[1], sys.argv[2]
+files = glob.glob(os.path.join(state, "ledger", "*.json"))
+assert files, "no daily ledger written"
+total = 0.0
+for path in files:
+    daily = json.load(open(path, encoding="utf-8"))
+    total += float(daily["clients"]["fixture-client"]["usd_total"])
+text = open(script_file, encoding="utf-8").read().strip()
+expected = len(text.encode("utf-8")) * 0.00005
+assert abs(total - expected) < 1e-9, (total, expected)
+PYEOF
+then
+  echo "PASS: Basic render spend is recorded at the real price"
+else
+  echo "FAIL: Basic render spend was not recorded at the real price"
+  fail=1
+fi
+
 if [[ "$fail" -ne 0 ]]; then
   echo "== test_generate_podcast_audio: FAIL =="
   exit 1
