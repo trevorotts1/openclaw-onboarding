@@ -575,6 +575,13 @@ def main() -> int:
         print("FAIL: --execute needs every Facebook id (--fb-account, --fb-audience, "
               "--fb-pixel, --fb-token); nothing written.", file=sys.stderr)
         return 1
+    if args.execute:
+        every_use = set().union(*(uses for _k, _p, uses in FB_WORKFLOWS))
+        missing_early = missing_fb_ids(every_use, fb_values)
+        if missing_early:
+            print("FAIL: --execute needs every Facebook id; missing %s; nothing written."
+                  % " and ".join(missing_early), file=sys.stderr)
+            return 1
 
     # The private token is needed for a private read, or for the write leg (always private).
     tok = ""
@@ -605,7 +612,8 @@ def main() -> int:
         try:
             match = _match_workflow(rows, prefix, stored_ids.get(key, ""))
         except MatchError as exc:
-            print(f"[FAIL] {key}: {exc}"); ok_all = False; continue
+            print(f"[FAIL] {key}: {exc}; nothing written", file=sys.stderr)
+            return 1
         if not match:
             print(f"[MISS] {key}: no workflow matching prefix {prefix!r}"); ok_all = False; continue
         matched.append((key, match, uses))

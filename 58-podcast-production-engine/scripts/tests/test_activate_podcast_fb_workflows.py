@@ -212,6 +212,8 @@ class RequiredIdsTests(unittest.TestCase):
             capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("--fb-audience", result.stderr)
+        self.assertIn("nothing written", result.stderr)
 
 class ReadBackTests(unittest.TestCase):
     """Success needs each written Facebook field to read back equal to the input."""
