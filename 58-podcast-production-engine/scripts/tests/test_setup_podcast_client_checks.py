@@ -222,5 +222,123 @@ class MonitorRunTests(_Case):
         self.assertIn("monitor-status.json", note)
 
 
+class ReceiptAndResumeTests(_Case):
+    """A stored receipt is reused only for its own sheet and master; a started
+    provision can be reconciled and continued through --confirm provision."""
+
+    def _edited(self, values, **changes):
+        edited = json.loads(json.dumps(values))
+        for dotted, value in changes.items():
+            node = edited
+            parts = dotted.split(".")
+            for part in parts[:-1]:
+                node = node[part]
+            node[parts[-1]] = value
+        return edited
+
+    def test_changed_sheet_or_master_never_reuses_a_stored_receipt(self):
+        values = _values()
+        fingerprint = SF._sheet_fingerprint(values)
+        steps = SF.build_steps(values)
+        SF._write_receipt(
+            self.receipts, steps[0]["id"], {"status": "OK", "note": "confirmed"}, fingerprint
+        )
+        ok, _blocker = SF._preceding_ok(steps, "guest_help_phone", self.receipts, fingerprint)
+        self.assertTrue(ok)
+
+        new_master = self._edited(values, **{"master.checked_version": "v2"})
+        ok, blocker = SF._preceding_ok(
+            steps, "guest_help_phone", self.receipts, SF._sheet_fingerprint(new_master)
+        )
+        self.assertFalse(ok)
+        self.assertEqual(blocker, steps[0]["id"])
+
+        new_email = self._edited(values, **{"client.email": "other@example.invalid"})
+        ok, blocker = SF._preceding_ok(
+            steps, "guest_help_phone", self.receipts, SF._sheet_fingerprint(new_email)
+        )
+        self.assertFalse(ok)
+        self.assertEqual(blocker, steps[0]["id"])
+
+    def test_confirm_provision_is_allowed_only_while_started_is_current(self):
+        values = _values()
+        fingerprint = SF._sheet_fingerprint(values)
+        steps = SF.build_steps(values)
+        provision = next(s for s in steps if s["id"] == "provision")
+        manual = next(s for s in steps if s["id"] == "snapshot_readback")
+        models = next(s for s in steps if s["id"] == "models")
+        self.assertTrue(SF._confirm_allowed(manual, self.receipts, values, fingerprint))
+        self.assertFalse(SF._confirm_allowed(models, self.receipts, values, fingerprint))
+        self.assertFalse(SF._confirm_allowed(provision, self.receipts, values, fingerprint))
+        SF._write_receipt(
+            self.receipts,
+            "provision.started",
+            {"status": "STARTED", "push_id": SF._push_identity(values)},
+            fingerprint,
+        )
+        self.assertTrue(SF._confirm_allowed(provision, self.receipts, values, fingerprint))
+        new_master = self._edited(values, **{"master.checked_version": "v2"})
+        self.assertFalse(SF._confirm_allowed(
+            provision, self.receipts, new_master, SF._sheet_fingerprint(new_master)
+        ))
+
+    def test_started_provision_pends_then_continues_after_operator_reconcile(self):
+        values = _values()
+        fingerprint = SF._sheet_fingerprint(values)
+        ctx = {
+            "values": values,
+            "receipts": self.receipts,
+            "fingerprint": fingerprint,
+            "provision_cmd": ["bash", "provision-podcast-client.sh"],
+        }
+        SF._write_receipt(
+            self.receipts,
+            "provision.started",
+            {"status": "STARTED", "push_id": SF._push_identity(values)},
+            fingerprint,
+        )
+        calls = []
+        with mock.patch.object(SF, "_roster_rows", side_effect=SF.RosterError("down")), \
+                mock.patch.object(SF, "_run", side_effect=lambda *a, **k: calls.append(a)):
+            status, note = SF._run_provision(ctx)
+        self.assertEqual(status, "PENDING")
+        self.assertIn("--confirm provision", note)
+        self.assertEqual(calls, [])
+
+        SF._write_receipt(
+            self.receipts,
+            "provision",
+            {"status": "OK", "reconciled": True, "note": "operator checked"},
+            fingerprint,
+        )
+        with mock.patch.object(SF, "_roster_rows", side_effect=SF.RosterError("down")), \
+                mock.patch.object(SF, "_run", side_effect=lambda *a, **k: calls.append(a)):
+            status, _note = SF._run_provision(ctx)
+        self.assertEqual(status, "OK")
+        self.assertEqual(calls, [])
+
+    def test_started_provision_still_blocks_a_second_push_after_unrelated_edit(self):
+        values = _values()
+        fingerprint = SF._sheet_fingerprint(values)
+        SF._write_receipt(
+            self.receipts,
+            "provision.started",
+            {"status": "STARTED", "push_id": SF._push_identity(values)},
+            fingerprint,
+        )
+        edited = self._edited(values, **{"brand.help_phone": "+1 555 0199"})
+        ctx = {
+            "values": edited,
+            "receipts": self.receipts,
+            "fingerprint": SF._sheet_fingerprint(edited),
+            "provision_cmd": ["bash", "provision-podcast-client.sh"],
+        }
+        with mock.patch.object(SF, "_roster_rows", side_effect=SF.RosterError("down")), \
+                mock.patch.object(SF, "_run") as run:
+            status, _note = SF._run_provision(ctx)
+        self.assertEqual(status, "PENDING")
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

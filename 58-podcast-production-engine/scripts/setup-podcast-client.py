@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -722,11 +723,59 @@ def _read_receipt(folder, step_id):
     return data if isinstance(data, dict) else None
 
 
-def _write_receipt(folder, step_id, record):
+def _write_receipt(folder, step_id, record, fingerprint=None):
     record = dict(record)
     record["step"] = step_id
     record["at"] = _now_iso()
+    if fingerprint:
+        record["sheet_fingerprint"] = fingerprint
     _private_write(folder, step_id + ".json", json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
+def _sheet_fingerprint(values):
+    """One hash of the whole validated setup sheet, master version included."""
+    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _push_identity(values):
+    """The identity of one snapshot push: slug, sheet location and the checked master."""
+    client = values.get("client") or {}
+    master = values.get("master") or {}
+    payload = {
+        "slug": str(client.get("slug") or "").strip(),
+        "location_id": str(client.get("location_id") or "").strip(),
+        "checked_version": str(master.get("checked_version") or "").strip(),
+        "checked_snapshot_id": str(master.get("checked_snapshot_id") or "").strip(),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _receipt_current(receipt, fingerprint):
+    """A stored receipt counts only for the sheet and master it was made under."""
+    return bool(
+        isinstance(receipt, dict)
+        and fingerprint
+        and receipt.get("sheet_fingerprint") == fingerprint
+    )
+
+
+def _current_ok_receipt(folder, step_id, fingerprint):
+    receipt = _read_receipt(folder, step_id)
+    if receipt and receipt.get("status") == "OK" and _receipt_current(receipt, fingerprint):
+        return receipt
+    return None
+
+
+def _provision_started_current(started, values, fingerprint):
+    return bool(
+        isinstance(started, dict)
+        and (
+            _receipt_current(started, fingerprint)
+            or started.get("push_id") == _push_identity(values)
+        )
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -782,6 +831,7 @@ def _run_preflight_roster(ctx):
 def _run_provision(ctx):
     values = ctx["values"]
     folder = ctx["receipts"]
+    fingerprint = ctx.get("fingerprint") or _sheet_fingerprint(values)
     # Compare actual state first: if the roster already matches the sheet, the
     # provision is done and is never repeated.
     try:
@@ -790,11 +840,21 @@ def _run_provision(ctx):
             return "OK", "roster already matches the sheet; provision skipped"
     except RosterError:
         pass
-    if _read_receipt(folder, "provision.started"):
+    if _current_ok_receipt(folder, "provision", fingerprint):
+        return (
+            "OK",
+            "operator reconciled this provision with a private receipt for this sheet "
+            "and master; the provisioner is not run again",
+        )
+    started = _read_receipt(folder, "provision.started")
+    if _provision_started_current(started, values, fingerprint):
         return (
             "PENDING",
-            "a provision was already started in an earlier run; confirm whether its "
-            "snapshot request was accepted before any retry",
+            "a provision was already started in an earlier run for this sheet and master "
+            "and the roster does not match yet. Check whether the snapshot request was "
+            "accepted and what the roster now holds, then record that check with "
+            "--apply --authorize-target <slug>:<location_id> --confirm provision "
+            "--note \"<what you verified>\" to continue without a second push",
         )
     missing = _missing_helper("provision-podcast-client.sh")
     if missing:
@@ -806,8 +866,14 @@ def _run_provision(ctx):
     env = os.environ.copy()
     env["PODCAST_CLIENT_LAST_NAME"] = values["client"]["last_name"].strip()
     # Mark the start BEFORE the helper runs so a crash can never cause a second
-    # snapshot push on retry.
-    _write_receipt(folder, "provision.started", {"status": "STARTED", "command": cmd})
+    # snapshot push on retry. The push identity blocks a second push for the
+    # same master and location even after an unrelated sheet edit.
+    _write_receipt(
+        folder,
+        "provision.started",
+        {"status": "STARTED", "command": cmd, "push_id": _push_identity(values)},
+        fingerprint,
+    )
     rc, out = _run(cmd, 3600, env=env)
     _save_output(folder, "provision", out)
     if rc != 0:
@@ -2154,20 +2220,34 @@ def _check_target(values, authority):
     return box_slug, box_location
 
 
-def _preceding_ok(steps, step_id, folder):
+def _preceding_ok(steps, step_id, folder, fingerprint):
     for step in steps:
         if step["id"] == step_id:
             return True, ""
-        receipt = _read_receipt(folder, step["id"])
-        if not receipt or receipt.get("status") != "OK":
+        if not _current_ok_receipt(folder, step["id"], fingerprint):
             return False, step["id"]
     return False, step_id
 
 
-def _print_step_plan(steps, folder, index):
+def _confirm_allowed(step, folder, values, fingerprint):
+    """Manual handoffs confirm directly; the one auto step the operator may
+    confirm is provision, only while its started marker is current, so a run
+    that stopped halfway has a safe way forward that never pushes twice."""
+    if step["kind"] == "manual":
+        return True
+    if step["id"] != "provision":
+        return False
+    started = _read_receipt(folder, "provision.started")
+    return _provision_started_current(started, values, fingerprint)
+
+
+def _print_step_plan(steps, folder, index, fingerprint):
     step = steps[index]
     receipt = _read_receipt(folder, step["id"]) if os.path.isdir(folder) else None
-    state = receipt.get("status") if receipt else "NOT RUN"
+    if receipt and fingerprint and not _receipt_current(receipt, fingerprint):
+        state = "NOT RUN (stored receipt belongs to a different sheet or master)"
+    else:
+        state = receipt.get("status") if receipt else "NOT RUN"
     print("%2d. %-18s [%s] %s" % (index + 1, step["id"], step["kind"], step["title"]))
     print("    state: %s" % state)
     print("    does: %s" % step["does"])
@@ -2197,6 +2277,7 @@ def main(argv=None):
     root = _receipts_root(args.receipts_dir)
     folder = _receipts_dir(root, values["client"]["slug"].strip())
     steps = build_steps(values)
+    fingerprint = _sheet_fingerprint(values)
 
     if not args.apply:
         print(
@@ -2205,7 +2286,7 @@ def main(argv=None):
         )
         print("Ordered setup path, %d steps:" % len(steps))
         for index in range(len(steps)):
-            _print_step_plan(steps, folder, index)
+            _print_step_plan(steps, folder, index, fingerprint)
         print("Run with --apply --authorize-target <slug>:<location_id> to act.")
         return EXIT_OK
 
@@ -2231,24 +2312,31 @@ def main(argv=None):
         if step is None:
             sys.stderr.write("usage: unknown step %s\n" % args.confirm)
             return EXIT_USAGE
-        if step["kind"] != "manual":
+        if not _confirm_allowed(step, folder, values, fingerprint):
             sys.stderr.write("usage: step %s is not a manual handoff\n" % args.confirm)
             return EXIT_USAGE
-        ok, blocker = _preceding_ok(steps, args.confirm, folder)
+        ok, blocker = _preceding_ok(steps, args.confirm, folder, fingerprint)
         if not ok:
             sys.stderr.write(
                 "REFUSED: step %s cannot be confirmed yet: step %s is not OK. Nothing changed.\n"
                 % (args.confirm, blocker)
             )
             return EXIT_INCOMPLETE
-        note = "operator confirmed after read-back"
+        if step["kind"] == "manual":
+            note = "operator confirmed after read-back"
+        else:
+            note = "operator reconciled a started provision after checking the snapshot request and roster"
         if args.note.strip():
             note += ": " + args.note.strip()
-        _write_receipt(folder, args.confirm, {"status": "OK", "note": note})
+        record = {"status": "OK", "note": note}
+        if step["kind"] != "manual":
+            record["reconciled"] = True
+        _write_receipt(folder, args.confirm, record, fingerprint)
 
     ctx = {
         "values": values,
         "receipts": folder,
+        "fingerprint": fingerprint,
         "provision_cmd": next(s["command"] for s in steps if s["id"] == "provision"),
     }
 
@@ -2256,8 +2344,8 @@ def main(argv=None):
     stopped = False
     for step in steps:
         if step["kind"] == "manual":
-            receipt = _read_receipt(folder, step["id"])
-            if receipt and receipt.get("status") == "OK":
+            receipt = _current_ok_receipt(folder, step["id"], fingerprint)
+            if receipt:
                 results.append((step["id"], "OK", receipt.get("note") or "confirmed"))
                 continue
             _write_receipt(
@@ -2267,6 +2355,7 @@ def main(argv=None):
                     "status": "PENDING",
                     "note": "manual handoff waiting for its read-back and --confirm %s" % step["id"],
                 },
+                fingerprint,
             )
             results.append((step["id"], "PENDING", "manual handoff"))
             print("MANUAL HANDOFF NEEDED: %s" % step["id"])
@@ -2279,7 +2368,7 @@ def main(argv=None):
             stopped = True
             break
         status, note = step["run"](ctx)
-        _write_receipt(folder, step["id"], {"status": status, "note": note})
+        _write_receipt(folder, step["id"], {"status": status, "note": note}, fingerprint)
         results.append((step["id"], status, note))
         print("%-18s %s - %s" % (step["id"], status, note))
         if status == "FAIL" and step["id"] == "preflight_roster":

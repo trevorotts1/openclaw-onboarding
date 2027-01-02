@@ -254,16 +254,28 @@ slug, mode 700, files mode 600. Each step writes `<step-id>.json` and, for
 auto steps, `<step-id>.output.txt`. Nothing is printed that a helper did not
 already keep private.
 
+- Every receipt records one hash of the validated setup sheet, master version
+  included (`sheet_fingerprint`). A stored receipt is used again only when that
+  hash matches the sheet in hand; a receipt from a different sheet or master is
+  ignored and shown as NOT RUN in the preview, so it can never carry an old OK
+  over a changed sheet or master.
 - Auto steps compare actual state first and skip an already-done step:
   `--verify` for the department and the hook, the roster read-back for the
   provision, `--check` for the models.
 - A provision writes a `provision.started` receipt BEFORE the provisioner
-  runs. If a run stops after that point, a retry never runs the provisioner
-  again (so it never sends a second snapshot push); the step stays PENDING
-  until a person confirms whether the snapshot request was accepted.
+  runs, keyed to the sheet hash and to the push identity (slug, sheet location
+  and checked master). If a run stops after that point, a retry never runs the
+  provisioner again (so it never sends a second snapshot push); the step stays
+  PENDING. The safe way forward is `--apply --authorize-target
+  <slug>:<location_id> --confirm provision --note "<what you checked>"`: the
+  operator checks whether the snapshot request was accepted and what the roster
+  holds, then records that check in the private receipt. The provision step is
+  then OK for this sheet and master and the path continues without a second
+  push; never delete receipts by hand.
 - A manual step stays PENDING until the operator confirms it after its
   read-back with `--confirm <step-id>`. `--confirm` refuses while any earlier
-  step is not OK.
+  step is not OK. `--confirm provision` is the one non-manual step it accepts,
+  and only while a current `provision.started` receipt exists.
 - A helper exit 0 is not enough when its verify fails: the step is FAIL and the
   setup stays incomplete. Failed or pending required steps are incomplete even
   when a helper exited zero.
@@ -357,6 +369,11 @@ After the run the script reads the roster back: one good-standing row per show
 for this client identity, exactly one claim on every channel across all rows,
 and the client's row count equal to the number of shows. Exit 0 from the
 provisioner without a clean read-back is FAIL.
+
+If a run stopped after `provision.started` and the roster still does not match,
+the step stays PENDING. Check the snapshot request and the roster, then record
+the check with `--confirm provision --note "<what you verified>"`; the step is
+OK for this sheet and master and the path continues with no second push.
 
 Undo: `scripts/revoke-podcast-client.sh` for this client. A snapshot push has
 no automatic recall.
