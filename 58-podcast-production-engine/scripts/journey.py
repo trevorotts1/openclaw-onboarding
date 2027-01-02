@@ -152,7 +152,7 @@ JOB_COLUMNS = (
     "submission_fingerprint", "invitation_id", "show_name", "host_name",
     "submitter_first_name", "submitter_last_name", "episode_description",
     "episode_package_url", "speech_script_url", "book_teaser_url",
-    "mode", "style", "status", "resume_stage", "hold_reason",
+    "mode", "style", "status", "resume_stage", "hold_reason", "gate",
     "attempt_count", "failed_step", "last_error", "queue_state",
     "created_at", "updated_at", "completed_at", "publish_timestamp",
     "podbean_permalink", "episode_title", "episode_number",
@@ -1511,6 +1511,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     job = entity.get("job")
     job_id = _text(job.get("job_id"))
     status = _text(job.get("status"))
+    gate = _text(job.get("gate")) or "none"
     rank = _rank(job)
     fs = _step_float(job.get("failed_step"))
     held = ((job.get("queue_state") == "held") or status in HELD_STATUSES
@@ -1583,6 +1584,12 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
               "cover_status": cover_status}
         b.add(5, "waiting_on_person", _ev(ev), job.get("updated_at"),
               "operator releases the hold", writing_deadline, "operator")
+    elif gate != "none":
+        ev = {"proof": "gate", "gate": gate, "status": status,
+              "judge_result": judge, "cover_status": cover_status}
+        b.add(5, "waiting_on_person", _ev(ev), job.get("updated_at"),
+              "gate %s is cleared" % gate, writing_deadline,
+              "guest" if gate == "waiting_voice" else "operator")
     else:
         if status == "received":
             expected = "step 1 Ingest"
@@ -1644,6 +1651,12 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                   "attempt_count": job.get("attempt_count")}
             b.add(6, "failed", _ev(ev), job.get("updated_at"),
                   "repair failed step 11 Audio and resume", audio_deadline, "operator")
+        elif gate != "none":
+            ev = {"proof": "gate", "gate": gate, "status": status,
+                  "audio_progress": progress}
+            b.add(6, "waiting_on_person", _ev(ev), job.get("updated_at"),
+                  "gate %s is cleared" % gate, audio_deadline,
+                  "guest" if gate == "waiting_voice" else "operator")
         elif audio_done:
             done_at = _audio_finish(latest)
             done_at = done_at or job.get("updated_at") or now_s
