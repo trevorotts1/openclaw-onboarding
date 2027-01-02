@@ -158,6 +158,18 @@ class LocalExplicitTest(unittest.TestCase):
         self.assertIn("content_explicit=explicit", log)
         self.assertNotIn("content_explicit=clean", log)
 
+    def test_local_episode_type_reaches_the_create_call(self):
+        proc = self._run(["--episode-type", "trailer"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        log = self.args_log.read_text(encoding="utf-8")
+        self.assertIn("apple_episode_type=trailer", log)
+
+    def test_local_episode_type_defaults_to_full(self):
+        proc = self._run([])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        log = self.args_log.read_text(encoding="utf-8")
+        self.assertIn("apple_episode_type=full", log)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

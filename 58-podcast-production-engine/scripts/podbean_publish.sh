@@ -1593,6 +1593,7 @@ create_args=(
   --data-urlencode "status=${PUBLISH_STATUS}"
   --data-urlencode "type=${EP_TYPE}"
   --data-urlencode "content_explicit=${EXPLICIT}"
+  --data-urlencode "apple_episode_type=${EPISODE_TYPE}"
   --data-urlencode "media_key=${MEDIA_KEY}"
   --data-urlencode "episode_number=${EPISODE_NUMBER}"
 )
