@@ -33,8 +33,10 @@ chain (PODCAST_ENGINE_GHL_PIT first for Skill 58). Private fallback reads a Fire
 refresh token: --token-env (default the client refresh var, then
 GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN). Writes ONLY to the --location you pass.
 
-Idempotent + safe: with no --fb-* values it runs a DRY report (what it would fill/publish).
-Pass --execute to write. Demote-trap-safe publish (re-asserts status/version/templates)."""
+Idempotent + safe: without --execute it reports only and writes nothing. --execute needs
+every Facebook id the matched workflows use, fills + publishes, and reads every written
+field back before reporting success. Demote-trap-safe publish (re-asserts status/version/
+templates)."""
 from __future__ import annotations
 import argparse, json, os, ssl, sys, time, copy, urllib.request, urllib.error
 
