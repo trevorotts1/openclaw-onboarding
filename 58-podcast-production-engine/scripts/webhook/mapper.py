@@ -1045,6 +1045,27 @@ def self_test():
           and r_gd["canonical"].get("publish_timestamp") == "2027-02-14")
     check("missing release date stays optional", "publish_timestamp" not in r2["canonical"])
 
+    # Campaign, ad and Facebook lead identifiers sent by the template have
+    # canonical homes and pass through; an absent value is never invented.
+    attrib = {"data": dict(mk["data"], campaign_name="Spring Launch",
+                           campaign_id="camp-1", ad_name="Guest Story A",
+                           ad_id="ad-1", facebook_lead_id="fb-lead-123",
+                           lead_form_id="form-9")}
+    r_at = map_payload(attrib, tables, expected_location_id=loc)
+    cat = r_at["canonical"]
+    check("campaign, ad and Facebook lead identifiers kept",
+          r_at["status"] == "mapped"
+          and cat.get("campaign_name") == "Spring Launch"
+          and cat.get("campaign_id") == "camp-1"
+          and cat.get("ad_name") == "Guest Story A"
+          and cat.get("ad_id") == "ad-1"
+          and cat.get("facebook_lead_id") == "fb-lead-123"
+          and cat.get("lead_form_id") == "form-9")
+    check("absent campaign, ad and lead identifiers are not invented",
+          all(k not in r2["canonical"] for k in (
+              "campaign_name", "campaign_id", "ad_name", "ad_id",
+              "facebook_lead_id", "lead_form_id")))
+
     print("== mapper self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILED"))
     return 0 if ok else 1
 
