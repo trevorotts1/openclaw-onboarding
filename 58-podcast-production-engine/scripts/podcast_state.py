@@ -1056,6 +1056,27 @@ def _invitation_key(value) -> str | None:
     return text or None
 
 
+def _job_by_fingerprint(conn, client_id: str, fingerprint: str):
+    """The job of this client that already holds this submission fingerprint."""
+    return conn.execute(
+        "SELECT job_id, invitation_id FROM podcast_jobs "
+        "WHERE client_id = ? AND submission_fingerprint = ?",
+        (client_id, fingerprint),
+    ).fetchone()
+
+
+def _invitation_scoped_fingerprint(base: str, invitation_id: str) -> str:
+    """Idempotency fingerprint for the same answers under a different invitation.
+
+    A new invitation is a new episode: the same answers resubmitted under it
+    must not be swallowed as a duplicate of the earlier job, while a repeat of
+    this same submission (same invitation) hashes the same and returns the job
+    created for it.
+    """
+    blob = "%s\ninvitation_id=%s" % (base, invitation_id)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
     """job_id of any job of this client that already holds this invitation."""
     row = conn.execute(
@@ -1606,10 +1627,14 @@ def cmd_create(conn, args):
     fingerprint = job_key if job_key else compute_fingerprint(args.contact_id, args.style, payload)
 
     # Idempotency: same (client_id, submission_fingerprint) never runs twice.
-    existing = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-        (args.client_id, fingerprint),
-    ).fetchone()
+    # A new invitation is a new episode: identical answers submitted under a
+    # DIFFERENT invitation are not a repeat of the earlier submission, so they
+    # take an invitation-scoped fingerprint instead of returning the old job.
+    existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
+    if (existing and invitation_id
+            and _invitation_key(existing["invitation_id"]) != invitation_id):
+        fingerprint = _invitation_scoped_fingerprint(fingerprint, invitation_id)
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
     if existing:
         job_id = existing["job_id"]
         # U043: wrap the idempotent no-op in a transaction so the event + touch
@@ -1714,10 +1739,7 @@ def cmd_create(conn, args):
     except sqlite3.IntegrityError:
         conn.execute("ROLLBACK")
         # Lost a race to a concurrent create with the same fingerprint: reconcile.
-        existing = conn.execute(
-            "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-            (args.client_id, fingerprint),
-        ).fetchone()
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
         if not existing:
             raise
         job_id = existing["job_id"]
