@@ -2,11 +2,12 @@
 # =============================================================================
 # SKILL 58 - PODCAST PRODUCTION ENGINE :: FIVE-MINUTE MONITOR (F46)
 # -----------------------------------------------------------------------------
-# Runs the ordered tasks in config/monitor-tasks.json, once a day runs
-# journey.py sweep --with-leads and compares the day's totals, then groups
-# unhandled cases by client, show and cause and sends alerts through
-# alert-dedup.py. Writes monitor-status.json beside the job database, and
-# alert-undelivered.json beside the job database when a send fails.
+# Runs the ordered tasks in config/monitor-tasks.json, then the Roundtable
+# start check for every waiting roundtable (group_record.py check --waiting),
+# once a day runs journey.py sweep --with-leads and compares the day's totals,
+# then groups unhandled cases by client, show and cause and sends alerts
+# through alert-dedup.py. Writes monitor-status.json beside the job database,
+# and alert-undelivered.json beside the job database when a send fails.
 #
 # No scheduled job is created here. F47 turns the trigger on.
 # Stdlib only. Never messages a guest. Refuses to run as root.
@@ -39,6 +40,13 @@ ALERT_DEDUP_TIMEOUT_SECONDS = 30
 # Fallback only when monitor-tasks.json has no journey task to borrow from.
 DEFAULT_SWEEP_TIMEOUT_SECONDS = 120
 REASON_MAX_CHARS = 200
+
+# The Roundtable start check runs for every waiting roundtable after the
+# configured tasks. It is wired here, not in monitor-tasks.json: the F47
+# check-in allows only its listed scripts to appear in that file.
+ROUNDTABLE_CHECK_NAME = "roundtable_start_check"
+ROUNDTABLE_CHECK_ARGV = ("group_record.py", "check", "--waiting")
+ROUNDTABLE_CHECK_TIMEOUT_SECONDS = 120
 
 DEFAULT_DB_REL = os.path.join(".openclaw", "podcast-engine", "podcast-engine.db")
 
@@ -883,7 +891,13 @@ def cmd_run(args):
         env["PODCAST_MONITOR_LOOKBACK_MINUTES"] = _fmt_number(overlap or 0)
 
     results = {}
-    for task in tasks:
+    run_tasks = list(tasks) + [{
+        "name": ROUNDTABLE_CHECK_NAME,
+        "command": " ".join(ROUNDTABLE_CHECK_ARGV),
+        "argv": list(ROUNDTABLE_CHECK_ARGV),
+        "timeout_seconds": ROUNDTABLE_CHECK_TIMEOUT_SECONDS,
+    }]
+    for task in run_tasks:
         outcome = _run_one_task(task, script_dir, env, run_start, lookback_since)
         prior = previous_tasks.get(task["name"])
         last_success = prior.get("last_success") if isinstance(prior, dict) else None

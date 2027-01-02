@@ -14,8 +14,8 @@ Facebook fields with the client's real ids and PUBLISHES (activates) the four wo
 PREREQUISITE (done by the client in the GHL UI, NOT here): connect the Facebook Business
 account under Settings -> Integrations, then note the ad-account id (act_...), the Custom
 Audience id(s), and the Pixel id + Conversions API access token. The Facebook Lead Form
-TRIGGER (which page/form fires 02/02a/03) is added in the workflow builder because it must
-select a live connected form -- see the printed checklist.
+TRIGGER (which page/form fires 02/02a/03) is added in the workflow builder BEFORE
+publishing because it must select a live connected form -- see the printed checklist.
 
 ROUTE (GU-015 / GU-004 sections 2.5, 3.2, 5.7): the read route is chosen EXPLICITLY and
 recorded. When the public status/definition adapter's capability is enabled for this
@@ -33,8 +33,10 @@ chain (PODCAST_ENGINE_GHL_PIT first for Skill 58). Private fallback reads a Fire
 refresh token: --token-env (default the client refresh var, then
 GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN). Writes ONLY to the --location you pass.
 
-Idempotent + safe: with no --fb-* values it runs a DRY report (what it would fill/publish).
-Pass --execute to write. Demote-trap-safe publish (re-asserts status/version/templates)."""
+Idempotent + safe: without --execute it reports only and writes nothing. --execute needs
+every Facebook id the matched workflows use, fills + publishes, and reads every written
+field back before reporting success. Demote-trap-safe publish (re-asserts status/version/
+templates)."""
 from __future__ import annotations
 import argparse, json, os, ssl, sys, time, copy, urllib.request, urllib.error
 
@@ -74,14 +76,18 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 DEFAULT_LOC = "CjxATjhv9Gt21qSqURIt"
 
-# exact live template name -> which FB fields this workflow uses.
-# _match_workflow() compares the WHOLE name, so these must be the names the
-# snapshot actually ships -- truncated names match nothing.
+# stable name prefix -> which FB fields this workflow uses. The prefix is the part
+# of the template name that survives the operator removing a "(MUST ADD TRIGGER
+# ...)" / "(must update to work)" placeholder. Snapshot template names:
+#  01a - Update Facebook audience when survey completed (must update to work)
+#  02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER ...)
+#  02a-2nd Fb Podcast Interview (Lead That DID NOT COMPLETE INTERVIEW (...))
+#  03-Podcast LeadForm Fb Ad submitted (MUST ADD TRIGGER ...)
 FB_WORKFLOWS = [
-    ("01a", "01a - Update Facebook audience when survey completed (must update to work)", {"audience"}),
-    ("02",  "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER FOR FB LEAD FORM AD related to Podcast)", {"audience"}),
-    ("02a", "02a-2nd Fb Podcast Interview (Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER FOR FB LEAD FORM AD related to Podcast)", {"audience"}),
-    ("03",  "03-Podcast LeadForm Fb Ad submitted (MUST ADD TRIGGER FOR FB LEAD FORM AD)", {"capi"}),
+    ("01a", "01a - Update Facebook audience when survey completed", {"audience"}),
+    ("02",  "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW", {"audience"}),
+    ("02a", "02a-2nd Fb Podcast Interview", {"audience"}),
+    ("03",  "03-Podcast LeadForm Fb Ad submitted", {"capi"}),
 ]
 
 # ---- route policy (frozen vocabulary; never promoted without evidence) -----------------
@@ -339,24 +345,97 @@ PER-CLIENT FACEBOOK-ADS CONNECT CHECKLIST (do these in order):
      Settings -> Integrations -> Facebook -> Connect. They authorize their OWN account.
   2. In the connected account, note: ad-account id (act_...), the Custom Audience id(s)
      for retargeting/lookalike, and the Pixel id + Conversions API access token.
-  3. Re-run this script with --execute and the real ids:
+  3. In the workflow builder, BEFORE publishing: check the Survey Submitted trigger on
+     01a, and add the Facebook Lead Form TRIGGER to 02 / 02a / 03 (select the client's
+     live connected page and form). Remove a trigger placeholder only after confirming
+     the trigger is bound; it cannot be scripted because it must bind to a live form.
+     Confirm the required actions on each of the four workflows.
+  4. Re-run this script with --execute and the real ids:
        --fb-account act_XXXX --fb-audience 12345 --fb-pixel 67890 --fb-token TTT
-     (it fills the blank Facebook fields and PUBLISHES the four workflows).
-  4. In the workflow builder, add the Facebook Lead Form TRIGGER to 02 / 02a / 03
-     (select the client's live connected Lead Form). It cannot be scripted because it
-     must bind to a live form; the workflows are otherwise fully wired and published.
+     (it fills the blank Facebook fields, PUBLISHES the four workflows, and reads every
+     field back).
   5. Re-run scripts/verify-podcast-ghl-workflows.py and confirm the required 4 still PASS.
 """
 
 
-def _match_workflow(rows, expected_name):
-    """Match a workflow by full normalized name (case-insensitive, trimmed).
+class MatchError(ValueError):
+    """Raised when a workflow cannot be chosen unambiguously."""
 
-    Returns the first row whose name matches *exactly* after stripping
-    and lowercasing both sides.  Returns None when no row matches.
+
+def load_workflow_ids(raw):
+    """Optional stored id map key -> workflow id, given as a JSON file path or inline JSON."""
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    if os.path.isfile(text):
+        with open(text, encoding="utf-8") as fh:
+            data = json.load(fh)
+    else:
+        data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("workflow ids must be a JSON object of key -> id")
+    return {str(k): str(v).strip() for k, v in data.items() if str(v or "").strip()}
+
+
+def _match_workflow(rows, expected_prefix, stored_id=""):
+    """Find one workflow by stored id, else by stable name prefix (case-insensitive).
+
+    Returns None when nothing matches. Two or more matches raise MatchError: the
+    caller must never pick the first copy.
     """
-    target = expected_name.strip().lower()
-    return next((r for r in rows if r.get("name", "").strip().lower() == target), None)
+    if stored_id:
+        by_id = [r for r in rows if str(r.get("id") or "") == str(stored_id)]
+        if len(by_id) == 1:
+            return by_id[0]
+        if len(by_id) > 1:
+            raise MatchError("stored workflow id %r matches %d rows" % (stored_id, len(by_id)))
+    target = expected_prefix.strip().lower()
+    if not target:
+        return None
+    hits = [r for r in rows if str(r.get("name") or "").strip().lower().startswith(target)]
+    if len(hits) > 1:
+        detail = ", ".join("%s (%s)" % (r.get("id"), r.get("name")) for r in hits)
+        raise MatchError("prefix %r matches %d workflows: %s -- refusing to pick the first"
+                         % (expected_prefix, len(hits), detail))
+    return hits[0] if hits else None
+
+
+# Which --fb-* ids each workflow kind needs before --execute may write anything,
+# and which step attributes must read back equal to what was written.
+FB_STEP_FIELDS = {
+    "facebook_add_to_custom_audience": (("facebook_account_id", "fb_account"),
+                                        ("facebook_custom_audience_id", "fb_audience")),
+    "facebook_remove_from_custom_audience": (("facebook_account_id", "fb_account"),
+                                             ("facebook_custom_audience_id", "fb_audience")),
+    "facebook_conversion_api": (("pixel_id", "fb_pixel"), ("access_token", "fb_token")),
+}
+
+
+def missing_fb_ids(uses, values):
+    """Flag names of the --fb-* values this workflow needs and the caller did not supply."""
+    need = []
+    if "audience" in uses:
+        need += [("fb_account", "--fb-account"), ("fb_audience", "--fb-audience")]
+    if "capi" in uses:
+        need += [("fb_pixel", "--fb-pixel"), ("fb_token", "--fb-token")]
+    return [flag for name, flag in need if not str(values.get(name) or "").strip()]
+
+
+def verify_fb_fields(templates, values):
+    """Read-back check: every FB step attribute equals the value written.
+
+    Returns (ok, checked_count, problems). A mismatch names the field only, never a value.
+    """
+    problems, checked = [], 0
+    for s in templates or []:
+        a = s.get("attributes", {}) or {}
+        typ = s.get("type") or a.get("type")
+        for attr, arg in FB_STEP_FIELDS.get(typ, ()):
+            if str(a.get(attr) or "") != str(values.get(arg) or ""):
+                problems.append("%s: %s did not read back as written" % (typ, attr))
+            else:
+                checked += 1
+    return not problems, checked, problems
 
 
 # --------------------------------------------------------------------------- #
@@ -374,25 +453,29 @@ def self_test():
     rows = [{"id": str(i + 1), "name": name} for i, (_key, name, _uses) in enumerate(FB_WORKFLOWS)]
     rows.append({"id": "5", "name": "01a-fake-decoy-workflow-that-shares-prefix"})
 
-    print("== self-test: exact match passes ==")
+    print("== self-test: stable name prefix matches the shipped and renamed copy ==")
     m = _match_workflow(rows, FB_WORKFLOWS[0][1])
-    check("exact-match-found", m is not None and m["id"] == "1")
-    check("exact-match-no-false-hit-on-prefix-rival",
-          m is not None and m["name"] == FB_WORKFLOWS[0][1])
+    check("prefix-match-found", m is not None and m["id"] == "1")
+    check("prefix-match-no-decoy", m is not None and m["id"] != "5")
 
     m2 = _match_workflow(rows, FB_WORKFLOWS[1][1])
-    check("exact-match-long-name", m2 is not None and m2["id"] == "2")
+    check("prefix-match-long-name", m2 is not None and m2["id"] == "2")
 
-    print("== self-test: prefix-only match is rejected ==")
-    m_pfx = _match_workflow(rows, "01a")
-    check("prefix-only-rejected", m_pfx is None)
+    renamed = [{"id": "2", "name": "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW"}]
+    check("placeholder-removed-still-matches",
+          _match_workflow(renamed, FB_WORKFLOWS[1][1]) is not None)
 
-    m_pfx2 = _match_workflow(rows, "01a -")
-    check("partial-name-rejected", m_pfx2 is None)
+    print("== self-test: two matching workflows stop instead of picking the first ==")
+    dup = rows + [{"id": "9", "name": FB_WORKFLOWS[2][1] + " (copy)"}]
+    try:
+        _match_workflow(dup, FB_WORKFLOWS[2][1])
+        check("duplicate-match-raises", False)
+    except MatchError as exc:
+        check("duplicate-match-raises", "refusing to pick the first" in str(exc))
 
-    print("== self-test: truncated (pre-fix) name is rejected ==")
-    m_old = _match_workflow(rows, "01a - Update Facebook audience")
-    check("truncated-name-rejected", m_old is None)
+    print("== self-test: stored id wins even when the copy was renamed ==")
+    m_id = _match_workflow(dup, FB_WORKFLOWS[2][1], stored_id="3")
+    check("stored-id-selects-one", m_id is not None and m_id["id"] == "3")
 
     print("== self-test: case/whitespace variants match ==")
     m_case = _match_workflow(rows, "  %s  " % FB_WORKFLOWS[3][1].lower())
@@ -463,6 +546,9 @@ def main() -> int:
                          "enabled for this tenant, else the bounded private Firebase fallback")
     ap.add_argument("--capabilities", default=os.environ.get(CAPABILITIES_ENV) or "",
                     help="capability record JSON (tenant + per-operation Capability fields)")
+    ap.add_argument("--workflow-ids", default=os.environ.get("PODCAST_FB_WORKFLOW_IDS") or "",
+                    help="optional stored workflow ids: JSON object {key: workflow_id} or a path to one; "
+                         "each id is checked before the stable name prefix")
     ap.add_argument("--self-test", dest="self_test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -474,7 +560,9 @@ def main() -> int:
     loc = args.location
     route = select_route(loc, args.capabilities, args.route)
     route["capability_path"] = args.capabilities
-    have_fb = any([args.fb_account, args.fb_audience, args.fb_pixel, args.fb_token])
+    fb_values = {"fb_account": args.fb_account, "fb_audience": args.fb_audience,
+                 "fb_pixel": args.fb_pixel, "fb_token": args.fb_token}
+    have_fb = any(fb_values.values())
     will_write = bool(args.execute and have_fb)
     print(f"== FB-ads activation -- location {loc} ==")
     print(f"== ROUTE: read_primary={route['read_route']} write={route['write_route']} "
@@ -483,8 +571,19 @@ def main() -> int:
     print("   write reason: the public V4 definition write is disabled (B-V4-S, staging-only) and "
           "public publish parity is unverified; the private Firebase publish rail is the bounded fallback")
     print(CHECKLIST)
-    if not have_fb:
-        print("No --fb-* values supplied: reporting current state only (nothing written).")
+    if not args.execute:
+        print("Report-only (no --execute): nothing is written.")
+    elif not have_fb:
+        print("FAIL: --execute needs every Facebook id (--fb-account, --fb-audience, "
+              "--fb-pixel, --fb-token); nothing written.", file=sys.stderr)
+        return 1
+    if args.execute:
+        every_use = set().union(*(uses for _k, _p, uses in FB_WORKFLOWS))
+        missing_early = missing_fb_ids(every_use, fb_values)
+        if missing_early:
+            print("FAIL: --execute needs every Facebook id; missing %s; nothing written."
+                  % " and ".join(missing_early), file=sys.stderr)
+            return 1
 
     # The private token is needed for a private read, or for the write leg (always private).
     tok = ""
@@ -505,18 +604,48 @@ def main() -> int:
         return 1
     print(f"== ROUTE USED: {used} ==")
     ok_all = True
-    for key, sub, uses in FB_WORKFLOWS:
-        match = _match_workflow(rows, sub)
+    try:
+        stored_ids = load_workflow_ids(args.workflow_ids)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: --workflow-ids unreadable ({type(exc).__name__}); nothing written", file=sys.stderr)
+        return 1
+    matched = []
+    for key, prefix, uses in FB_WORKFLOWS:
+        try:
+            match = _match_workflow(rows, prefix, stored_ids.get(key, ""))
+        except MatchError as exc:
+            print(f"[FAIL] {key}: {exc}; nothing written", file=sys.stderr)
+            return 1
         if not match:
-            print(f"[MISS] {key}: no workflow matching {sub!r}"); ok_all = False; continue
+            print(f"[MISS] {key}: no workflow matching prefix {prefix!r}"); ok_all = False; continue
+        matched.append((key, match, uses))
+
+    # A partly configured --execute run never writes: all ids the matched workflows
+    # need must be supplied first, or nothing is changed and the run fails.
+    if will_write:
+        blocked = False
+        for key, match, uses in matched:
+            missing = missing_fb_ids(uses, fb_values)
+            if missing:
+                print(f"[FAIL] {key} {match.get('id')}: --execute needs {' and '.join(missing)}; "
+                      "nothing written", file=sys.stderr)
+                blocked = True
+        if blocked:
+            return 1
+
+    for key, match, uses in matched:
         wid = match["id"]
         status_now = _status_of(match)
         if not will_write:
-            print(f"[DRY ] {key} {wid} status={status_now} route={used} would_publish={have_fb}")
+            print(f"[DRY ] {key} {wid} status={status_now} route={used} report_only=True")
             continue
         # Mutation stays on the private rail: read the full workflowData, fill, publish.
-        _, wf = _req(tok, "GET", f"/workflow/{loc}/{wid}")
-        templates = copy.deepcopy((wf.get("workflowData") or {}).get("templates", []))
+        gc, wf = _req(tok, "GET", f"/workflow/{loc}/{wid}")
+        templates = copy.deepcopy((wf.get("workflowData") or {}).get("templates", [])) if isinstance(wf, dict) else []
+        if gc != 200 or not templates:
+            print(f"[FAIL] {key} {wid}: could not read the workflow before writing (http={gc}); skipped")
+            ok_all = False
+            continue
         filled = []
         for s in templates:
             a = s.get("attributes", {}); typ = s.get("type") or a.get("type")
@@ -533,11 +662,19 @@ def main() -> int:
                 "meta": wf.get("meta") or {}, "workflowData": {"templates": templates},
                 "triggersChanged": False, "oldTriggers": [], "newTriggers": []}
         pc, pr = _req(tok, "PUT", f"/workflow/{loc}/{wid}", body)
-        _, v = _req(tok, "GET", f"/workflow/{loc}/{wid}")
-        ok = pc == 200 and v.get("status") == "published"
+        vc, v = _req(tok, "GET", f"/workflow/{loc}/{wid}")
+        read_templates = (v.get("workflowData") or {}).get("templates", []) if isinstance(v, dict) else []
+        rb_ok, checked, problems = verify_fb_fields(read_templates, fb_values)
+        rb_ok = rb_ok and checked > 0
+        if checked == 0:
+            problems.append("no filled Facebook step found on read-back")
+        ok = pc == 200 and vc == 200 and v.get("status") == "published" and rb_ok
         ok_all = ok_all and ok
-        print(f"[{'PUB ' if ok else 'FAIL'}] {key} {wid} http={pc} status_now={v.get('status')} "
-              f"fb_steps_filled={filled} write_route=private-firebase")
+        print(f"[{'PUB ' if ok else 'FAIL'}] {key} {wid} http={pc} readback_http={vc} "
+              f"status_now={v.get('status')} fb_steps_filled={filled} readback_fields={checked} "
+              f"readback={'ok' if rb_ok else 'FAILED'} write_route=private-firebase")
+        for p in problems:
+            print("        readback:", p)
         if pc != 200:
             print("        err:", json.dumps(pr)[:200])
         time.sleep(0.5)

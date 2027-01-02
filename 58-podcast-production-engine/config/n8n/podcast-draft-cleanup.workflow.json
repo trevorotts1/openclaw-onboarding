@@ -71,7 +71,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        440,
+        660,
         0
       ],
       "notes": "",
@@ -80,7 +80,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://api.podbean.com/v1/episodes/{{ $('Guard - Episode ID').item.json.episode_id }}/delete?access_token={{ $json.access_token }}",
+        "url": "=https://api.podbean.com/v1/episodes/{{ $('Guard - Episode ID').item.json.episode_id }}/delete?access_token={{ $('Podbean OAuth - Account Token').item.json.access_token }}",
         "options": {
           "response": {
             "response": {
@@ -97,7 +97,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        660,
+        1540,
         0
       ],
       "notes": "",
@@ -106,7 +106,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ ok: true, episode_id: $('Guard - Episode ID').item.json.episode_id, http_code: $json.statusCode, body: typeof $json.body === 'string' ? $json.body.slice(0, 200) : $json.body }) }}",
+        "responseBody": "={{ JSON.stringify({ ok: true, episode_id: $('Guard - Episode ID').item.json.episode_id, deleted: true, http_code: $json.statusCode, body: typeof $json.body === 'string' ? $json.body.slice(0, 200) : $json.body }) }}",
         "options": {}
       },
       "id": "c5",
@@ -114,8 +114,201 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
+        1980,
+        0
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c6",
+      "name": "IF - Guard Passed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, reason: $json.reason || 'missing_episode_id', deleted: false }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "c7",
+      "name": "Respond - Guard Refused",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        200
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "url": "=https://api.podbean.com/v1/episodes/{{ $('Guard - Episode ID').item.json.episode_id }}?access_token={{ $json.access_token }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "c8",
+      "name": "Fetch Episode - Prove Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
         880,
         0
+      ],
+      "notes": "Read the episode before any delete. Only a fetched status=draft may be deleted.",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "jsCode": "// A draft may be deleted only when the fetched episode is proven to be a draft.\n// Any other answer (non-2xx, missing episode, another status) refuses; nothing is deleted.\nconst item = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst code = Number(item.statusCode || 0);\nlet body = item.body;\nif (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }\nif (!body || typeof body !== 'object') body = item;\nconst ep = (body.episode && typeof body.episode === 'object') ? body.episode : body;\nconst status = String(ep.status || '').toLowerCase();\nconst ok = code >= 200 && code < 300 && status === 'draft';\nlet reason = '';\nif (!ok) {\n  if (code < 200 || code >= 300) reason = 'draft_check_failed_http_' + (code || 'none');\n  else reason = status ? 'not_a_draft:' + status : 'draft_status_unconfirmed';\n}\nreturn [{ json: {\n  ok,\n  reason,\n  episode_id: $('Guard - Episode ID').item.json.episode_id,\n  status\n} }];"
+      },
+      "id": "c9",
+      "name": "Guard - Prove Draft Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "notes": "ok is true only when Podbean returned the episode with status draft.",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c10",
+      "name": "IF - Episode Is Draft",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, reason: $json.reason || 'not_a_draft', episode_id: $json.episode_id || '', status: $json.status || '', deleted: false, note: 'only an episode proven to be a draft is deleted' }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "c11",
+      "name": "Respond - Not A Draft",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        200
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($json.statusCode || 0) >= 200 && Number($json.statusCode || 0) < 300 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c12",
+      "name": "IF - Delete Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "notes": "",
+      "webhookId": null
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, reason: 'delete_failed', deleted: false, episode_id: $('Guard - Episode ID').item.json.episode_id, http_code: $json.statusCode, body: typeof $json.body === 'string' ? $json.body.slice(0, 200) : $json.body }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "c13",
+      "name": "Respond - Delete Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        200
       ],
       "notes": "",
       "webhookId": null
@@ -133,7 +326,7 @@
         "width": 700,
         "height": 380,
         "color": 4,
-        "content": "PODCAST PRODUCTION ENGINE -- Skill 58\nWhat: Deletes a draft podcast episode from Podbean by episode ID. This is the cleanup companion to podcast-draft-test.\nTrigger: POST /webhook/podcast-draft-cleanup (header-authenticated)\nOutput: JSON confirmation with episode_id, HTTP status code from Podbean DELETE, and deleted status\nCredentials: Podcast Publish Gate (header auth), Podbean BlackCEO (client_credentials OAuth)\nUsed by: podcast-draft-test workflow after creating+verifying a draft, and callable manually for orphaned drafts"
+        "content": "PODCAST PRODUCTION ENGINE -- Skill 58\nWhat: Deletes a draft podcast episode from Podbean by episode ID. This is the cleanup companion to podcast-draft-test.\nSafety: the episode is fetched first and deleted ONLY when Podbean reports status=draft; a failed delete is reported as ok:false deleted:false.\nTrigger: POST /webhook/podcast-draft-cleanup (header-authenticated)\nOutput: JSON with episode_id, deleted true only on a successful DELETE, and the HTTP status code\nCredentials: Podcast Publish Gate (header auth), Podbean BlackCEO (client_credentials OAuth)\nUsed by: podcast-draft-test workflow after creating+verifying a draft, and callable manually for orphaned drafts"
       },
       "notes": "",
       "webhookId": null
@@ -155,7 +348,25 @@
       "main": [
         [
           {
+            "node": "IF - Guard Passed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Guard Passed": {
+      "main": [
+        [
+          {
             "node": "Podbean OAuth - Account Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Guard Refused",
             "type": "main",
             "index": 0
           }
@@ -166,7 +377,47 @@
       "main": [
         [
           {
+            "node": "Fetch Episode - Prove Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Episode - Prove Draft": {
+      "main": [
+        [
+          {
+            "node": "Guard - Prove Draft Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard - Prove Draft Status": {
+      "main": [
+        [
+          {
+            "node": "IF - Episode Is Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Episode Is Draft": {
+      "main": [
+        [
+          {
             "node": "Delete Episode",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Not A Draft",
             "type": "main",
             "index": 0
           }
@@ -177,7 +428,25 @@
       "main": [
         [
           {
+            "node": "IF - Delete Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Delete Succeeded": {
+      "main": [
+        [
+          {
             "node": "Respond - Deleted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Delete Failed",
             "type": "main",
             "index": 0
           }

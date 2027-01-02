@@ -74,8 +74,9 @@ already exists on the instance; the file in this repo is not something to
 import, it is a durable structural record of the retired workflow, captured
 for audit and onboarding.
 
-Captured state (live API re-read on 2026-08-01, the authoritative export):
-62 nodes, 38 connections. The export carries the idempotency ledger, standing
+Captured state (live API re-read on 2026-08-01, the authoritative export;
+node and connection counts change with every edit, so none is pinned here).
+The export carries the idempotency ledger, standing
 gate, and media preflight added since the 2026-07 export. The `active` flag is
 dropped from the export (sanitization, below); `TkL0rn2SH3q32SeB` is retired,
 never activate. The `versionId` / `activeVersionId` pointer is

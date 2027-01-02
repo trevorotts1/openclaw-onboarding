@@ -33,20 +33,35 @@
 #   voice_uploaded          guest_sample_store.py put --invitation-id <id>.
 #                           A sound check failure sets the speaker's sample_state
 #                           to failed and saves the guest message for the guest
-#                           page. When every included guest on the job is ready,
-#                           the gate waiting_voice is cleared.
+#                           page. A cloud outage leaves the speaker uploaded and
+#                           saves the upload_failed state for the guest page, so
+#                           it can offer Retry upload. When every included guest
+#                           on the job is ready, the gate waiting_voice is cleared.
 #   answers_saved           sets the speaker's answers_state to saved.
-#   interview_finished      sets answers_state and the invitation state to
-#                           finished, and sets the Convert and Flow contact
-#                           field podcast_guest_voice_state to ready so the
-#                           reminder workflow stops.
+#   interview_finished      sets the Convert and Flow contact field
+#                           podcast_guest_voice_state to ready first (so the
+#                           reminders stop), then sets answers_state and the
+#                           invitation state to finished. A failed contact
+#                           update records no finished state and retries.
 #   voice_delete_requested  delete_guest_samples.py --request --contact-id <id>.
+#                           A request that names a sample_id removes only that
+#                           recording; a request asking for everything (all or
+#                           scope all) or naming no sample removes all of the
+#                           contact's recordings.
 #   invite_resend_requested guest_invite.py resend --invitation-id <id>
 #                           --guest-requested (the guest tapped Send it again:
 #                           the 20 hour reminder gap is skipped; at most one
 #                           guest-requested resend every 5 minutes).
+#   mic_refused             guest phone refused the microphone. Records journey
+#                           evidence with proof mic_permission_refused through
+#                           journey.py record. The same guest, screen and day
+#                           counts once; the episode state never changes.
 #   group_* and guest_added group_record.py event --payload <file>, when that
 #                           script exists; otherwise the event stays in place.
+#   roundtable_start        group_record.py form --payload <file>: the host's
+#                           Start a Roundtable form. While Roundtable is off the
+#                           result is waiting and the event stays in place for
+#                           the next sweep; nothing is sent.
 # Every podcast database write goes through a podcast_state.py command (CLI,
 # explicit --db-path). This file only reads the database, read-only, to resolve
 # ids and to check the gate. Each event is still handled once by the F42 claim.
@@ -239,6 +254,12 @@ def _validate_event(obj, name):
     at = obj.get("at")
     if not isinstance(at, str) or not at.strip():
         problems.append("at")
+    if event_name == MIC_REFUSED:
+        screen = obj.get("screen")
+        if screen is None and isinstance(obj.get("data"), dict):
+            screen = obj["data"].get("screen")
+        if screen not in MIC_SCREENS:
+            problems.append("screen")
     if not problems and name != event_id + ".json":
         problems.append("filename_event_id_mismatch")
     if problems:
@@ -246,6 +267,7 @@ def _validate_event(obj, name):
     return {
         "event": event_name,
         "event_id": event_id,
+        "at": at,
         "job_id": _opt_str(obj.get("job_id")),
         "contact_id": _opt_str(obj.get("contact_id")),
         "invitation_id": _opt_str(obj.get("invitation_id")),
@@ -330,9 +352,22 @@ VOICE_DELETE_REQUESTED = "voice_delete_requested"
 INVITE_RESEND_REQUESTED = "invite_resend_requested"
 GUEST_ADDED = "guest_added"
 GROUP_EVENT_PREFIX = "group_"
+ROUNDTABLE_START = "roundtable_start"
+MIC_REFUSED = "mic_refused"
 
 GATE_WAITING_VOICE = "waiting_voice"
 GUEST_VOICE_STATUS_DIR = "guest-voice-status"
+
+# mic_refused (audit fix): the guest phone refused the microphone on the
+# voice page or an answer screen. The refusal is journey evidence only: no
+# job, gate, speaker or invitation row changes. Handoff 6 is the guest voice
+# and audio handoff; the waiting_on_person guest row adds no production time.
+MIC_SCREENS = ("voice", "answer")
+MIC_PROOF = "mic_permission_refused"
+MIC_HANDOFF = 6
+MIC_ROW_STATE = "waiting_on_person"
+MIC_ROW_OWNER = "guest"
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 # Guest handlers that run one sibling script, in the wave 2 handler style.
 # "{contact_id}" and "{invitation_id}" are replaced from the event.
@@ -412,8 +447,8 @@ def _job_row(db_path, job_id):
         return None
     rows = _db_query(
         db_path,
-        "SELECT job_id, client_id, location_id, contact_id, invitation_id, gate "
-        "FROM podcast_jobs WHERE job_id = ?", (job_id,))
+        "SELECT job_id, client_id, location_id, contact_id, invitation_id, gate, "
+        "submission_fingerprint FROM podcast_jobs WHERE job_id = ?", (job_id,))
     return dict(rows[0]) if rows else None
 
 
@@ -524,6 +559,23 @@ def _fill_args(tail, values):
     return out
 
 
+def _delete_scope_args(event):
+    """The recording a delete request was made for. A request that names a
+    sample_id removes only that recording; a request that asks for everything
+    (all, everything, or scope all) or names no sample keeps the contact-wide
+    request."""
+    sample_id = _event_value(event, "sample_id")
+    if not sample_id:
+        return []
+    data = _event_data(event)
+    if _truthy(data.get("all")) or _truthy(data.get("everything")):
+        return []
+    scope = data.get("scope")
+    if isinstance(scope, str) and scope.strip().lower() in ("all", "everything"):
+        return []
+    return ["--sample-id", sample_id]
+
+
 def _run_capture(script, args):
     """Run one sibling script. Returns (exit_code, stdout, stderr)."""
     script_path = os.path.join(SCRIPTS_DIR, script)
@@ -608,6 +660,14 @@ def _sound_check_failure(text):
         if found is not None:
             return found
     return None
+
+
+def _last_json_object(text):
+    """The last JSON object printed by a sibling script, or None."""
+    found = None
+    for obj in _json_dicts(text):
+        found = obj
+    return found
 
 
 def _save_voice_status(db_path, invitation_id, job_id, contact_id,
@@ -834,9 +894,11 @@ def _set_contact_voice_state(db_path, job_id, contact_id):
 
 
 def _is_guest_event(event_name):
-    return (event_name in (VOICE_UPLOADED, ANSWERS_SAVED, INTERVIEW_FINISHED)
+    return (event_name in (VOICE_UPLOADED, ANSWERS_SAVED, INTERVIEW_FINISHED,
+                           MIC_REFUSED)
             or event_name in GUEST_SCRIPT_HANDLERS
             or event_name == GUEST_ADDED
+            or event_name == ROUNDTABLE_START
             or event_name.startswith(GROUP_EVENT_PREFIX))
 
 
@@ -930,6 +992,28 @@ def _voice_uploaded(events_real, path, name, event, result, db_path,
             return _record_failure(events_real, path, name, event, result,
                                    save_error, rc=rc)
         return _mark_done(events_real, path, name, result, event)
+    payload = _last_json_object((out or "") + "\n" + (err or ""))
+    if rc != 0 and isinstance(payload, dict) and payload.get("upload_failed") is True:
+        # Cloud outage: the clip stays in its temp folder, the speaker stays
+        # uploaded, and the guest page gets a clear upload_failed state so it
+        # can offer Retry upload (a new voice_uploaded event on retry).
+        missing = []
+        if not job_id:
+            missing.append("job_id")
+        if not contact_id:
+            missing.append("contact_id")
+        if missing:
+            return _mark_invalid(events_real, path, name, result, missing)
+        reason = str(payload.get("reason") or "").strip() or None
+        result.update(sample_state="upload_failed", reason=reason,
+                      case_opened=payload.get("case_opened"),
+                      case_id=payload.get("case_id"))
+        save_error = _save_voice_status(db_path, invitation_id, job_id,
+                                        contact_id, "upload_failed", reason, None)
+        if save_error:
+            return _record_failure(events_real, path, name, event, result,
+                                   save_error, rc=rc)
+        return _mark_done(events_real, path, name, result, event)
     if rc == 0:
         # The sample is stored; guest_sample_store.py put set the speaker
         # ready. Save the outcome for the guest page and check the gate.
@@ -1010,6 +1094,13 @@ def _interview_finished(events_real, path, name, event, result, db_path,
             events_real, path, name, event, result,
             "%s; answers_state not set" % error, rc=1)
     speaker_id = _opt_str(speaker.get("speaker_id"))
+    # The Convert and Flow contact field is written FIRST so the reminders stop
+    # before the finished state is recorded. A failed write records no finished
+    # state, leaves the event in place and retries.
+    error = _set_contact_voice_state(db_path, job_id, contact_id)
+    if error:
+        return _record_failure(events_real, path, name, event, result,
+                               error, rc=1)
     if _opt_str(speaker.get("answers_state")) != "finished":
         rc, out, err = _set_speaker_state(
             db_path, speaker_id, "--answers-state", "finished")
@@ -1027,11 +1118,157 @@ def _interview_finished(events_real, path, name, event, result, db_path,
                 events_real, path, name, event, result,
                 "podcast_state.py invitation set failed (exit %s): %s"
                 % (rc, _short(err or out, 160)), rc=rc)
-    error = _set_contact_voice_state(db_path, job_id, contact_id)
-    if error:
-        return _record_failure(events_real, path, name, event, result,
-                               error, rc=1)
     return _mark_done(events_real, path, name, result, event)
+
+
+def _journey_id_for_job(job):
+    """Same journey id rule as journey.py: the submission fingerprint when it
+    is a pd- key, otherwise the job id."""
+    fingerprint = _opt_str(job.get("submission_fingerprint")) or ""
+    key = (fingerprint if fingerprint.startswith("pd-")
+           else "job-" + (_opt_str(job.get("job_id")) or ""))
+    return "jrn-" + key
+
+
+def _evidence_object(text):
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _mic_refusal_row(db_path, journey_id):
+    """The handoff 6 row of one journey, or None."""
+    rows = _db_query(
+        db_path,
+        "SELECT state, evidence, owner FROM podcast_journey "
+        "WHERE journey_id = ? AND handoff = ?",
+        (journey_id, MIC_HANDOFF))
+    return dict(rows[0]) if rows else None
+
+
+def _mic_refusals(evidence):
+    """The distinct (guest, screen, day) mic refusals saved so far, in order."""
+    entries = evidence.get("refusals") if isinstance(evidence, dict) else None
+    refusals = []
+    seen = set()
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        guest = entry.get("contact_id")
+        screen = entry.get("screen")
+        day = entry.get("day")
+        if (not isinstance(guest, str) or not guest.strip()
+                or screen not in MIC_SCREENS
+                or not isinstance(day, str) or not day.strip()):
+            continue
+        key = (guest.strip(), screen, day.strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        refusals.append({"contact_id": guest.strip(), "screen": screen,
+                         "day": day.strip()})
+    return refusals
+
+
+def _event_day(event):
+    """The UTC day of the event: the date part of at, else today."""
+    at = event.get("at")
+    if isinstance(at, str) and DAY_RE.match(at[:10]):
+        return at[:10]
+    return _utc_now()[:10]
+
+
+def _mic_refused(events_real, path, name, event, result, db_path, job_id,
+                 contact_id, invitation_id):
+    """Record one guest mic refusal as journey evidence through journey.py
+    record. The same guest, screen and day counts once. The episode state never
+    changes: only the handoff 6 evidence is written, and an existing row keeps
+    its state, owner and timing."""
+    result["handler"] = "journey.py record"
+    screen = _event_value(event, "screen")
+    if screen not in MIC_SCREENS:
+        return _mark_invalid(events_real, path, name, result, ["screen"])
+    if not job_id:
+        return _mark_invalid(events_real, path, name, result, ["job_id"])
+    if not contact_id:
+        return _mark_invalid(events_real, path, name, result, ["contact_id"])
+    job = _job_row(db_path, job_id)
+    if job is None:
+        return _mark_invalid(events_real, path, name, result, ["job_id"])
+    day = _event_day(event)
+    existing = _mic_refusal_row(db_path, _journey_id_for_job(job))
+    existing_ev = _evidence_object(existing.get("evidence")) if existing else {}
+    refusals = _mic_refusals(existing_ev)
+    result["screen"] = screen
+    result["day"] = day
+    if any(entry["contact_id"] == contact_id and entry["screen"] == screen
+           and entry["day"] == day for entry in refusals):
+        result.update(counted=False, count=len(refusals))
+        return _mark_done(events_real, path, name, result, event)
+    refusals.append({"contact_id": contact_id, "screen": screen, "day": day})
+    evidence = dict(existing_ev)
+    evidence.update({
+        "proof": MIC_PROOF,
+        "mic_permission_refused": True,
+        "contact_id": contact_id,
+        "screen": screen,
+        "day": day,
+        "count": len(refusals),
+        "refusals": refusals,
+    })
+    state = (_opt_str(existing.get("state")) if existing else None) or MIC_ROW_STATE
+    owner = (_opt_str(existing.get("owner")) if existing else None) or MIC_ROW_OWNER
+    args = ["--db-path", db_path, "record", "--job-id", job_id,
+            "--handoff", str(MIC_HANDOFF), "--state", state, "--owner", owner,
+            "--evidence", json.dumps(evidence, sort_keys=True)]
+    rc, out, err = _run_capture("journey.py", args)
+    result["exit_code"] = rc
+    if rc != 0:
+        return _record_failure(events_real, path, name, event, result,
+                               err or out, rc=rc)
+    result.update(counted=True, count=len(refusals))
+    return _mark_done(events_real, path, name, result, event)
+
+
+def _roundtable_start(events_real, path, name, event, result, db_path):
+    """Handle one roundtable_start event (the host's Start a Roundtable form)
+    with group_record.py form. A waiting result (Roundtable is off) leaves the
+    event in place for the next sweep, with no failed try counted."""
+    result["handler"] = "group_record.py form"
+    script = os.path.join(SCRIPTS_DIR, "group_record.py")
+    if not os.path.isfile(script):
+        result.update(ok=True, status="deferred", reason="script_missing")
+        return result, EXIT_OK
+    rc, out, err = _run_capture("group_record.py", [
+        "--db-path", db_path, "form", "--payload", path])
+    result["exit_code"] = rc
+    payload = _last_json_object((out or "") + "\n" + (err or ""))
+    if rc == 0 and isinstance(payload, dict) and payload.get("status") == "waiting":
+        result.update(ok=True, status="deferred", reason="roundtable_waiting",
+                      roundtable_status="waiting",
+                      waiting_reason=payload.get("reason"),
+                      job_id=payload.get("job_id"),
+                      group_id=payload.get("group_id"))
+        return result, EXIT_OK
+    if rc == 0:
+        if isinstance(payload, dict):
+            for key in ("action", "job_id", "group_id", "reasons"):
+                if key in payload:
+                    result[key] = payload[key]
+            invited = payload.get("invited")
+            if isinstance(invited, list):
+                result["invited_count"] = len(invited)
+                result["invited_sent"] = sum(
+                    1 for entry in invited
+                    if isinstance(entry, dict) and entry.get("sent_now"))
+            if payload.get("status"):
+                result["roundtable_status"] = payload["status"]
+        return _mark_done(events_real, path, name, result, event)
+    return _record_failure(events_real, path, name, event, result, err or out, rc=rc)
 
 
 def _handle_guest_file(events_real, path, name, event, result, db_path):
@@ -1039,6 +1276,8 @@ def _handle_guest_file(events_real, path, name, event, result, db_path):
     db_path = podcast_state.resolve_db_path(db_path)
     event_name = event["event"]
     job_id, contact_id, invitation_id = _resolve_ids(db_path, event)
+    if event_name == ROUNDTABLE_START:
+        return _roundtable_start(events_real, path, name, event, result, db_path)
     if event_name == VOICE_UPLOADED:
         return _voice_uploaded(events_real, path, name, event, result,
                                db_path, job_id, contact_id, invitation_id)
@@ -1048,6 +1287,9 @@ def _handle_guest_file(events_real, path, name, event, result, db_path):
     if event_name == INTERVIEW_FINISHED:
         return _interview_finished(events_real, path, name, event, result,
                                    db_path, job_id, contact_id, invitation_id)
+    if event_name == MIC_REFUSED:
+        return _mic_refused(events_real, path, name, event, result, db_path,
+                            job_id, contact_id, invitation_id)
     if event_name in GUEST_SCRIPT_HANDLERS:
         handler = GUEST_SCRIPT_HANDLERS[event_name]
         values = {"contact_id": contact_id, "invitation_id": invitation_id}
@@ -1056,6 +1298,8 @@ def _handle_guest_file(events_real, path, name, event, result, db_path):
         else:
             missing = [] if invitation_id else ["invitation_id"]
         args = _fill_args(handler[1], values)
+        if event_name == VOICE_DELETE_REQUESTED:
+            args += _delete_scope_args(event)
         return _handle_guest_script(events_real, path, name, event, result,
                                     handler, args, missing)
     # group_* and guest_added: group_record.py event --payload <file> when the

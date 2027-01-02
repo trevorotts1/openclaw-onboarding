@@ -67,7 +67,7 @@ body="{}"
 case "$method $url" in
   'POST '*oauth/token*)     body='{"access_token":"mock-token"}' ;;
   'GET '*'/podcasts?'*)     body='{"podcasts":[{"id":"12345"}]}' ;;
-  'GET '*'/episodes/'*)     body='{"episode":{"status":"draft"}}' ;;
+  'GET '*'/episodes/'*)     body='{"episode":{"status":"'"${MOCK_DRAFT_STATUS:-draft}"'"}}' ;;
   'DELETE '*'/episodes/'*)  body='{}' ;;
   'GET '*'/episodes?'*)     body='{"count":0}' ;;
   'GET '*uploadAuthorize*)  body='{"presigned_url":"http://mock.invalid/presigned","file_key":"mock-key"}' ;;
@@ -101,7 +101,7 @@ class TestPodbeanDraftMode(unittest.TestCase):
         self.status_file = self.dir / "statuses.txt"
         self.status_file.write_text("\n")  # all calls default to 200
 
-    def run_publish(self, extra_args):
+    def run_publish(self, extra_args, env_extra=None):
         # Isolate HOME so the script's secrets-env sourcing can never reach the
         # real ~/.openclaw/secrets/.env of the test machine (which would set
         # publish-proxy vars and divert the run to proxy mode). Every test that
@@ -118,6 +118,8 @@ class TestPodbeanDraftMode(unittest.TestCase):
             "MOCK_SCRIPT": str(self.status_file),
             "MOCK_CALL_LOG": str(self.call_log),
         })
+        if env_extra:
+            env.update(env_extra)
         for k in ("PODBEAN_PUBLISH_WEBHOOK_URL", "PODBEAN_PUBLISH_TOKEN",
                   "PODBEAN_BROKER_WEBHOOK_URL", "PODBEAN_BROKER_TOKEN"):
             env.pop(k, None)
@@ -200,6 +202,28 @@ class TestPodbeanDraftMode(unittest.TestCase):
         self.assertEqual(r.returncode, 0, f"stderr: {r.stderr}")
         cc = self.create_call()
         self.assertEqual(cc["status"], "status=draft")
+
+    def test_draft_fetch_back_not_draft_exits_nonzero(self):
+        """A draft run whose fetch-back does not prove status=draft is not a
+        verified run: report draft-failed and exit nonzero."""
+        r = self.run_publish(["--draft"], env_extra={"MOCK_DRAFT_STATUS": "publish"})
+        self.assertNotEqual(r.returncode, 0)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["status"], "draft-failed")
+        self.assertEqual(out["reason"], "draft_not_verified")
+        self.assertEqual(out["draft_status"], "publish")
+        self.assertTrue(out["deleted"])
+
+    def test_draft_delete_failure_exits_nonzero_and_reports_not_deleted(self):
+        """A draft run whose DELETE fails must not claim draft-verified."""
+        self.status_file.write_text("\n".join(["200"] * 9 + ["403"]) + "\n")
+        r = self.run_publish(["--draft"])
+        self.assertNotEqual(r.returncode, 0)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["status"], "draft-failed")
+        self.assertEqual(out["reason"], "draft_delete_failed")
+        self.assertFalse(out["deleted"])
+        self.assertTrue(any(c["method"] == "DELETE" for c in self.calls()))
 
 
 if __name__ == "__main__":

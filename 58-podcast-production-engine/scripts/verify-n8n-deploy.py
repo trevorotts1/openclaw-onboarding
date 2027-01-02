@@ -5,7 +5,9 @@
 # READ-ONLY reconciliation against the live n8n instance. For each workflow
 # exported under config/n8n/*.workflow.json, find the live counterpart by
 # webhook path or name, compare node count, connection count, active state,
-# and webhook paths; print a per-workflow MATCH/DRIFT report.
+# webhook paths, every node's settings (type, typeVersion, parameters and
+# execution options) by node name, and every connection edge by source name;
+# print a per-workflow MATCH/DRIFT report.
 #
 # Exit codes:
 #   0 = all checked workflows MATCH
@@ -154,6 +156,101 @@ def _count_connections(workflow: dict) -> int:
     if isinstance(conns, dict):
         return len(conns)
     return 0
+
+
+def _canonical(value: Any) -> str:
+    """Stable canonical JSON for structural comparison."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), default=str)
+
+
+def _node_settings(node: dict) -> dict:
+    """Behavior-bearing settings of one node. Layout and notes are excluded."""
+    sig: dict[str, Any] = {
+        "type": node.get("type"),
+        "typeVersion": node.get("typeVersion"),
+        "parameters": node.get("parameters") or {},
+    }
+    for key in ("onError", "alwaysOutputData", "disabled", "retryOnFail",
+                "maxTries", "waitBetweenTries", "continueOnFail"):
+        value = node.get(key)
+        if value not in (None, False):
+            sig[key] = value
+    return sig
+
+
+def _nodes_by_name(workflow: dict) -> dict[str, dict]:
+    """Index nodes by name; duplicate names get a #2, #3 suffix."""
+    indexed: dict[str, dict] = {}
+    seen: dict[str, int] = {}
+    nodes = workflow.get("nodes", [])
+    for node in (nodes if isinstance(nodes, list) else []):
+        if not isinstance(node, dict):
+            continue
+        name = str(node.get("name") or "")
+        seen[name] = seen.get(name, 0) + 1
+        key = name if seen[name] == 1 else f"{name}#{seen[name]}"
+        indexed[key] = node
+    return indexed
+
+
+def _connections_signature(workflow: dict) -> dict[str, Any]:
+    """Normalized connections: source -> type -> outputs -> sorted edges."""
+    conns = workflow.get("connections", {})
+    sig: dict[str, Any] = {}
+    if not isinstance(conns, dict):
+        return sig
+    for source, entry in conns.items():
+        if not isinstance(entry, dict):
+            continue
+        norm_entry: dict[str, Any] = {}
+        for conn_type, outputs in entry.items():
+            if not isinstance(outputs, list):
+                continue
+            norm_entry[conn_type] = [
+                sorted(_canonical(edge) for edge in out) if isinstance(out, list) else out
+                for out in outputs
+            ]
+        sig[str(source)] = norm_entry
+    return sig
+
+
+def _graph_diffs(exported: dict, live: dict) -> list[str]:
+    """Compare every node's settings and every connection edge by name."""
+    diffs: list[str] = []
+    exp_nodes = _nodes_by_name(exported)
+    live_nodes = _nodes_by_name(live)
+    missing = sorted(set(exp_nodes) - set(live_nodes))
+    extra = sorted(set(live_nodes) - set(exp_nodes))
+    if missing:
+        diffs.append("nodes missing on live: " + ", ".join(missing[:5]) +
+                     (" ..." if len(missing) > 5 else ""))
+    if extra:
+        diffs.append("nodes not in export: " + ", ".join(extra[:5]) +
+                     (" ..." if len(extra) > 5 else ""))
+    changed: list[str] = []
+    for name in sorted(set(exp_nodes) & set(live_nodes)):
+        exp_sig = _node_settings(exp_nodes[name])
+        live_sig = _node_settings(live_nodes[name])
+        if _canonical(exp_sig) == _canonical(live_sig):
+            continue
+        fields = [key for key in sorted(set(exp_sig) | set(live_sig))
+                  if _canonical(exp_sig.get(key)) != _canonical(live_sig.get(key))]
+        changed.append("%s (%s)" % (name, ", ".join(fields)))
+    if changed:
+        diffs.append("node settings differ: " + "; ".join(changed[:5]) +
+                     (" ... and %d more" % (len(changed) - 5) if len(changed) > 5 else ""))
+    exp_conn = _connections_signature(exported)
+    live_conn = _connections_signature(live)
+    if _canonical(exp_conn) != _canonical(live_conn):
+        changed_sources = sorted(
+            source for source in set(exp_conn) | set(live_conn)
+            if _canonical(exp_conn.get(source)) != _canonical(live_conn.get(source))
+        )
+        diffs.append("connections differ at: " +
+                     ", ".join(changed_sources[:5]) +
+                     (" ..." if len(changed_sources) > 5 else ""))
+    return diffs
 
 
 def _find_live_workflow(
@@ -333,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             diffs.append(f"active: exported={exported_active} live={live_active}")
         if exported_paths != live_paths:
             diffs.append(f"webhooks: exported={exported_paths} live={live_paths}")
+        diffs.extend(_graph_diffs(exported, live))
 
         if diffs:
             exit_code = max(exit_code, _report(label, "DRIFT", "; ".join(diffs)))
