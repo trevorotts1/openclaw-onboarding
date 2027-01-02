@@ -19,8 +19,9 @@
 #      dimensions. A full Step 6-8 rewrite is permitted ONLY on attempt 2 when
 #      MORE THAN 4 rubric dimensions failed (default threshold 5). Attempt 3 is
 #      always targeted. Worst case is roughly 1.6x a single write, never 3x.
-#   4  ACCEPT only when Tier 1 is fully clean AND every rubric dimension scores
-#      8 or higher. No averaging.
+#   4  ACCEPT only when the result is a pass, Tier 1 is fully clean AND every
+#      one of the ten rubric dimensions carries a score of 8 or higher. No
+#      averaging. A missing pass or a missing dimension score is never a pass.
 #
 # THIS IS THE EPISODE GATE (Gate B), NEVER the 8.5 BUILD/MERGE gate (Gate A).
 # Gate A (10-category fleet rubric at 8.5) decides whether BUILD WORK merges;
@@ -66,8 +67,12 @@
 #   python3 qc-attempt-gate.py --self-test
 #
 # result.json shape:
-#   {"tier1_failures": [1, 10], "rubric_failures": [{"dimension": 3, "score": 6}],
+#   {"pass": true, "rubric": {"<dimension>": 9, ... all ten dimensions ...},
+#    "tier1_failures": [1, 10], "rubric_failures": [{"dimension": 3, "score": 6}],
 #    "fabrication_failed": false, "draft_ref": "path/or/id", "draft_score": 0.72}
+# A pass needs "pass" true, Tier 1 clean, no rubric failure, and all ten rubric
+# dimension scores present at or above the threshold. "rubric" is a dict of ten
+# scores or a list of ten scores / {"dimension", "score"} entries.
 # =============================================================================
 """Fail-closed attempt-and-retry controller for the Podcast Production Engine Episode Gate B (Skill 58)."""
 
@@ -164,7 +169,60 @@ def save_ledger(ledger, ledger_dir=None):
 
 
 # ---- policy core ------------------------------------------------------------
+RUBRIC_DIMENSION_COUNT = 10
+
+
+def _rubric_scores(result):
+    """The ten rubric dimension scores carried by a result, or None when the
+    result does not carry ten numeric scores. Accepts rubric (or rubric_scores)
+    as a mapping of dimension to score (or {"score": n}) or a list of numbers
+    or {"dimension", "score"} entries."""
+    rubric = result.get("rubric")
+    if rubric is None:
+        rubric = result.get("rubric_scores")
+    if isinstance(rubric, dict):
+        values = list(rubric.values())
+    elif isinstance(rubric, list):
+        values = rubric
+    else:
+        return None
+    scores = []
+    for item in values:
+        score = item.get("score") if isinstance(item, dict) else item
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            return None
+        scores.append(float(score))
+    if len(scores) != RUBRIC_DIMENSION_COUNT:
+        return None
+    return scores
+
+
+def _effective_rubric_failures(result, cfg):
+    """Every rubric failure a result carries: explicit rubric_failures plus
+    each of the ten rubric scores under the threshold. A result without ten
+    numeric scores records that as a failure so it can never read as clean."""
+    failures = []
+    seen = set()
+    for rf in result.get("rubric_failures") or []:
+        if isinstance(rf, dict):
+            seen.add(str(rf.get("dimension")))
+        failures.append(rf)
+    scores = _rubric_scores(result)
+    if scores is None:
+        failures.append({"dimension": None, "score": None,
+                         "reason": "all ten rubric dimension scores are required"})
+    else:
+        for idx, score in enumerate(scores, 1):
+            if score < cfg["rubric_pass_min_score"] and str(idx) not in seen:
+                failures.append({"dimension": idx, "score": score})
+    return failures
+
+
 def _result_is_pass(result, cfg):
+    """ACCEPT needs pass true, Tier 1 clean, no rubric failure, and all ten
+    rubric scores present at or above the threshold. No averaging."""
+    if result.get("pass") is not True:
+        return False
     if result.get("tier1_failures"):
         return False
     for rf in result.get("rubric_failures") or []:
@@ -174,7 +232,10 @@ def _result_is_pass(result, cfg):
                 return False
         else:
             return False
-    return True
+    scores = _rubric_scores(result)
+    if scores is None:
+        return False
+    return all(score >= cfg["rubric_pass_min_score"] for score in scores)
 
 
 def _failing_checks(result):
@@ -183,7 +244,10 @@ def _failing_checks(result):
         out.append({"kind": "tier1", "check": t})
     for rf in result.get("rubric_failures") or []:
         if isinstance(rf, dict):
-            out.append({"kind": "rubric", "dimension": rf.get("dimension"), "score": rf.get("score")})
+            item = {"kind": "rubric", "dimension": rf.get("dimension"), "score": rf.get("score")}
+            if rf.get("reason"):
+                item["reason"] = rf.get("reason")
+            out.append(item)
         else:
             out.append({"kind": "rubric", "dimension": rf})
     return out
@@ -225,8 +289,9 @@ def record(episode_id, result, cfg, ledger_dir=None):
     entry = {
         "n": attempt_n,
         "passed": passed,
+        "pass": result.get("pass") is True,
         "tier1_failures": result.get("tier1_failures") or [],
-        "rubric_failures": result.get("rubric_failures") or [],
+        "rubric_failures": _effective_rubric_failures(result, cfg),
         "fabrication_failed": bool(result.get("fabrication_failed")),
         "draft_ref": result.get("draft_ref"),
         "draft_score": result.get("draft_score"),
@@ -242,7 +307,7 @@ def record(episode_id, result, cfg, ledger_dir=None):
     else:
         ledger["decision"] = "RETRY"
 
-    payload = _decision_payload(ledger, cfg, prev_result=result)
+    payload = _decision_payload(ledger, cfg, prev_result=entry)
     # consume the supplemental-research grant only when it is actually offered.
     if payload.get("authorized_rerun_research"):
         ledger["supplemental_research_used"] = True
@@ -271,7 +336,7 @@ def _decision_payload(ledger, cfg, prev_result=None, replay=False):
         },
     }
     if decision == "ACCEPT":
-        payload["message"] = "Tier 1 clean and every rubric dimension at or above %d; deliverable." % cfg["rubric_pass_min_score"]
+        payload["message"] = "Pass with Tier 1 clean and all ten rubric dimensions at or above %d; deliverable." % cfg["rubric_pass_min_score"]
     elif decision == "STOP_NOTIFY_FOUNDER":
         payload["failing_checks"] = _failing_checks(attempts[-1]) if attempts else []
         payload["best_draft"] = ledger.get("best_draft")
@@ -436,30 +501,61 @@ def self_test():
         ok = ok and good
         print("  [%s] %-36s %s" % ("PASS" if good else "MISS", name, extra))
 
+    def scored(overrides=None, base_score=9):
+        scores = {str(d): base_score for d in range(1, RUBRIC_DIMENSION_COUNT + 1)}
+        for dim, score in (overrides or {}).items():
+            scores[str(dim)] = score
+        return scores
+
+    def passing(**extra):
+        result = {"pass": True, "tier1_failures": [], "rubric_failures": [],
+                  "rubric": scored()}
+        result.update(extra)
+        return result
+
     try:
-        # accept on the first clean attempt
-        _l, p = record("ep-accept", {"tier1_failures": [], "rubric_failures": [
-            {"dimension": d, "score": 9} for d in range(1, 11)], "draft_score": 0.9}, cfg, ledger_dir=tmp)
+        # accept on the first clean attempt: pass true and all ten scores >= 8
+        _l, p = record("ep-accept", passing(draft_score=0.9), cfg, ledger_dir=tmp)
         show("accept_first_pass", p["action"] == "ACCEPT" and _exit_for(p["action"]) == 0)
 
         # a rubric dimension below 8 is not a pass
-        _l, p = record("ep-lowdim", {"tier1_failures": [], "rubric_failures": [
-            {"dimension": 4, "score": 7}], "draft_score": 0.5}, cfg, ledger_dir=tmp)
+        _l, p = record("ep-lowdim", {"pass": False, "tier1_failures": [], "rubric_failures": [],
+                                     "rubric": scored({4: 7}), "draft_score": 0.5},
+                       cfg, ledger_dir=tmp)
         show("low_rubric_dim_retries", p["action"] == "RETRY")
 
         # targeted retry on a single-dimension failure (attempt 2 stays targeted)
         show("attempt2_targeted_scope", p.get("authorized_scope") == "targeted")
 
+        # pass false refuses even with ten good scores
+        _l, p = record("ep-notpass", {"pass": False, "tier1_failures": [],
+                                      "rubric_failures": [], "rubric": scored(),
+                                      "draft_score": 0.5}, cfg, ledger_dir=tmp)
+        show("pass_false_refused", p["action"] == "RETRY")
+
+        # a missing rubric score set is never a pass
+        _l, p = record("ep-noscores", {"pass": True, "tier1_failures": [],
+                                       "rubric_failures": [], "draft_score": 0.5},
+                       cfg, ledger_dir=tmp)
+        show("missing_scores_refused", p["action"] == "RETRY")
+        _l, p = record("ep-ninescores", passing(rubric={str(d): 9 for d in range(1, 10)}),
+                       cfg, ledger_dir=tmp)
+        show("nine_scores_refused", p["action"] == "RETRY")
+
         # full rewrite offered only when > 4 dims fail on attempt 1
-        _l, p = record("ep-many", {"tier1_failures": [], "rubric_failures": [
-            {"dimension": d, "score": 6} for d in range(1, 7)], "draft_score": 0.4}, cfg, ledger_dir=tmp)
+        _l, p = record("ep-many", {"pass": False, "tier1_failures": [], "rubric_failures": [],
+                                   "rubric": scored({d: 6 for d in range(1, 7)}),
+                                   "draft_score": 0.4}, cfg, ledger_dir=tmp)
         show("attempt2_full_rewrite_offered", p["action"] == "RETRY" and p.get("authorized_scope") == "full_rewrite")
 
         # three-strike cap: three failed attempts stop and escalate best draft
         eid = "ep-strike"
-        record(eid, {"tier1_failures": [3], "rubric_failures": [], "draft_score": 0.30}, cfg, ledger_dir=tmp)
-        record(eid, {"tier1_failures": [3], "rubric_failures": [], "draft_score": 0.55}, cfg, ledger_dir=tmp)
-        _l, p3 = record(eid, {"tier1_failures": [3], "rubric_failures": [], "draft_score": 0.40}, cfg, ledger_dir=tmp)
+        record(eid, {"pass": False, "tier1_failures": [3], "rubric_failures": [],
+                     "rubric": scored(), "draft_score": 0.30}, cfg, ledger_dir=tmp)
+        record(eid, {"pass": False, "tier1_failures": [3], "rubric_failures": [],
+                     "rubric": scored(), "draft_score": 0.55}, cfg, ledger_dir=tmp)
+        _l, p3 = record(eid, {"pass": False, "tier1_failures": [3], "rubric_failures": [],
+                              "rubric": scored(), "draft_score": 0.40}, cfg, ledger_dir=tmp)
         show("three_strike_stop", p3["action"] == "STOP_NOTIFY_FOUNDER" and _exit_for(p3["action"]) == 2)
         show("best_draft_is_highest_score",
              isinstance(p3.get("best_draft"), dict) and p3["best_draft"].get("draft_score") == 0.55,
@@ -472,8 +568,9 @@ def self_test():
 
         # fabrication failure unlocks exactly one supplemental research pass
         eid2 = "ep-fab"
-        _l, pf = record(eid2, {"tier1_failures": [12], "rubric_failures": [],
-                               "fabrication_failed": True, "draft_score": 0.6}, cfg, ledger_dir=tmp)
+        _l, pf = record(eid2, {"pass": False, "tier1_failures": [12], "rubric_failures": [],
+                               "rubric": scored(), "fabrication_failed": True,
+                               "draft_score": 0.6}, cfg, ledger_dir=tmp)
         show("fabrication_unlocks_research",
              pf["action"] == "RETRY" and pf.get("authorized_rerun_research") is True
              and pf.get("research_call_budget") == cfg["web_research_bonus_on_fabrication_fail"])
