@@ -523,10 +523,11 @@ CREATE TABLE IF NOT EXISTS podcast_step_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_psr_job ON podcast_step_receipts(job_id, begun_at);
 
--- Immutable local evidence for worker-owned content and boundary actions.
+-- Local evidence for worker-owned content and boundary actions.
 -- Later steps need frozen research, blueprints and scripts after a restart.
--- The state writer owns the row so an approved artifact cannot be silently
--- replaced during recovery.
+-- The state writer owns the row; a new version of the same step and kind
+-- supersedes the old one (revision + 1) and the old version is kept in
+-- podcast_step_artifact_history so history is never lost.
 CREATE TABLE IF NOT EXISTS podcast_step_artifacts (
   job_id          TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
   step            TEXT NOT NULL,
@@ -534,9 +535,24 @@ CREATE TABLE IF NOT EXISTS podcast_step_artifacts (
   sha256          TEXT NOT NULL,
   content_json    TEXT NOT NULL,
   recorded_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  revision        INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (job_id, step, kind)
 );
 CREATE INDEX IF NOT EXISTS idx_psa_job ON podcast_step_artifacts(job_id, recorded_at);
+
+-- Every superseded artifact version, kept so a replacement keeps its history.
+CREATE TABLE IF NOT EXISTS podcast_step_artifact_history (
+  job_id          TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
+  step            TEXT NOT NULL,
+  kind            TEXT NOT NULL,
+  revision        INTEGER NOT NULL,
+  sha256          TEXT NOT NULL,
+  content_json    TEXT NOT NULL,
+  recorded_at     TEXT NOT NULL,
+  superseded_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_psah_job
+  ON podcast_step_artifact_history(job_id, step, kind, revision);
 
 CREATE TABLE IF NOT EXISTS podcast_dashboard_tokens (
   token_id     TEXT PRIMARY KEY,
@@ -688,6 +704,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE podcast_jobs ADD COLUMN product TEXT NOT NULL DEFAULT 'basic'")
     if "gate" not in cols:
         conn.execute("ALTER TABLE podcast_jobs ADD COLUMN gate TEXT NOT NULL DEFAULT 'none'")
+    art_cols = {r["name"] for r in conn.execute(
+        "PRAGMA table_info(podcast_step_artifacts)").fetchall()}
+    if "revision" not in art_cols:
+        conn.execute("ALTER TABLE podcast_step_artifacts ADD COLUMN "
+                     "revision INTEGER NOT NULL DEFAULT 1")
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -2159,7 +2180,9 @@ def cmd_receipt(conn, args):
 
 
 def cmd_artifact(conn, args):
-    """Record one immutable, local worker artifact as canonical JSON."""
+    """Record one local worker artifact as canonical JSON. A new version of the
+    same step and kind replaces the old one and bumps its revision; the old
+    version is kept in podcast_step_artifact_history."""
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
     step = _receipt_token("step", args.step)
@@ -2174,32 +2197,56 @@ def cmd_artifact(conn, args):
     canonical = json.dumps(parsed, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    now_s = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
         existing = conn.execute(
-            "SELECT sha256 FROM podcast_step_artifacts WHERE job_id = ? AND step = ? AND kind = ?",
+            "SELECT sha256, content_json, recorded_at, revision FROM podcast_step_artifacts "
+            "WHERE job_id = ? AND step = ? AND kind = ?",
             (args.job_id, step, kind),
         ).fetchone()
-        if existing is not None and existing["sha256"] != digest:
-            raise TransitionError(
-                "artifact replacement refused: existing step artifact has different content"
-            )
+        revision = 1
+        previous_sha = None
         if existing is None:
             conn.execute(
-                "INSERT INTO podcast_step_artifacts (job_id, step, kind, sha256, content_json) VALUES (?, ?, ?, ?, ?)",
-                (args.job_id, step, kind, digest, canonical),
+                "INSERT INTO podcast_step_artifacts (job_id, step, kind, sha256, "
+                "content_json, recorded_at, revision) VALUES (?, ?, ?, ?, ?, ?, 1)",
+                (args.job_id, step, kind, digest, canonical, now_s),
             )
             _append_event(conn, args.job_id, row["status"], row["status"],
                           f"artifact recorded: step={step} kind={kind}")
             disposition = "recorded"
-        else:
+        elif existing["sha256"] == digest:
+            revision = int(existing["revision"] or 1)
             disposition = "already_recorded"
+        else:
+            old_revision = int(existing["revision"] or 1)
+            revision = old_revision + 1
+            previous_sha = existing["sha256"]
+            conn.execute(
+                "INSERT INTO podcast_step_artifact_history (job_id, step, kind, "
+                "revision, sha256, content_json, recorded_at, superseded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (args.job_id, step, kind, old_revision, existing["sha256"],
+                 existing["content_json"], existing["recorded_at"], now_s),
+            )
+            conn.execute(
+                "UPDATE podcast_step_artifacts SET sha256 = ?, content_json = ?, "
+                "recorded_at = ?, revision = ? WHERE job_id = ? AND step = ? AND kind = ?",
+                (digest, canonical, now_s, revision, args.job_id, step, kind),
+            )
+            _append_event(conn, args.job_id, row["status"], row["status"],
+                          f"artifact superseded: step={step} kind={kind} revision={revision}")
+            disposition = "superseded"
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
-    _emit(args, {"job_id": args.job_id, "step": step, "kind": kind,
-                 "sha256": digest, "disposition": disposition})
+    out = {"job_id": args.job_id, "step": step, "kind": kind,
+           "sha256": digest, "revision": revision, "disposition": disposition}
+    if previous_sha is not None:
+        out["previous_sha256"] = previous_sha
+    _emit(args, out)
 
 
 def _coerce(value: str, kind: str):
