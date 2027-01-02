@@ -36,10 +36,11 @@
 #                           page. When every included guest on the job is ready,
 #                           the gate waiting_voice is cleared.
 #   answers_saved           sets the speaker's answers_state to saved.
-#   interview_finished      sets answers_state and the invitation state to
-#                           finished, and sets the Convert and Flow contact
-#                           field podcast_guest_voice_state to ready so the
-#                           reminder workflow stops.
+#   interview_finished      sets the Convert and Flow contact field
+#                           podcast_guest_voice_state to ready first (so the
+#                           reminders stop), then sets answers_state and the
+#                           invitation state to finished. A failed contact
+#                           update records no finished state and retries.
 #   voice_delete_requested  delete_guest_samples.py --request --contact-id <id>.
 #   invite_resend_requested guest_invite.py resend --invitation-id <id>
 #                           --guest-requested (the guest tapped Send it again:
@@ -1034,6 +1035,13 @@ def _interview_finished(events_real, path, name, event, result, db_path,
             events_real, path, name, event, result,
             "%s; answers_state not set" % error, rc=1)
     speaker_id = _opt_str(speaker.get("speaker_id"))
+    # The Convert and Flow contact field is written FIRST so the reminders stop
+    # before the finished state is recorded. A failed write records no finished
+    # state, leaves the event in place and retries.
+    error = _set_contact_voice_state(db_path, job_id, contact_id)
+    if error:
+        return _record_failure(events_real, path, name, event, result,
+                               error, rc=1)
     if _opt_str(speaker.get("answers_state")) != "finished":
         rc, out, err = _set_speaker_state(
             db_path, speaker_id, "--answers-state", "finished")
@@ -1051,10 +1059,6 @@ def _interview_finished(events_real, path, name, event, result, db_path,
                 events_real, path, name, event, result,
                 "podcast_state.py invitation set failed (exit %s): %s"
                 % (rc, _short(err or out, 160)), rc=rc)
-    error = _set_contact_voice_state(db_path, job_id, contact_id)
-    if error:
-        return _record_failure(events_real, path, name, event, result,
-                               error, rc=1)
     return _mark_done(events_real, path, name, result, event)
 
 
