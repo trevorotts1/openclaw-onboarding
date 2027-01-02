@@ -756,7 +756,7 @@ python3 ~/.openclaw/skills/35-social-media-planner/scripts/pregen_prompt_gate.py
 | `flare` variants | Never | Not registered; needs a new operator ruling. |
 | Nano Banana 2 / Nano Banana Pro | Never used for social images | Refused by `pregen_prompt_gate.py` in every case, labeled or not. The only fallback for Sunburst is legacy `gpt-image-2` under the N43 ratio rules (3:1, 1:3, 9:21; Skill 35 produces none). |
 
-**Ratios (N43):** request 2:3, 9:16, 16:9 and 1:1 as they are. 4:5 is not requested directly: request **3:4** and center-crop to 4:5 (1080 x 1350) after generation, keeping the headline and logo inside the 4:5 safe area. Resolution: default `1K`; use `2K` for the 1400 x 1400 podcast cover.
+**Ratios (N43):** request 2:3, 9:16, 16:9 and 1:1 as they are. 4:5 is not requested directly: request **3:4** and center-crop to 4:5 (1080 x 1350) after generation, keeping the headline and logo inside the 4:5 safe area. Resolution: default `1K`; use `2K` for the 1500 x 1500 podcast cover.
 
 **Auto-latest (rule 13):** the Sunburst ids above are today's answer. When KIE ships a newer GPT Image generation with both routes, the default moves to it: `python3 74-kie-live-adapter/scripts/kie_live_adapter.py latest-family --family gpt-image --capability "Text to Image,Image to Image" --json`. A department pin or an explicit request still wins, and every automatic switch is receipted and reported.
 
@@ -813,7 +813,7 @@ If Skill 74 is not installed, Skill 66's `validate_prompt.py` and `validate_payl
 | Vertical | 2:3 | 1000 x 1500 | 1 | 7 | Pinterest Pin |
 | Full Screen | 9:16 | 1080 x 1920 | 1 | 7 | Stories, Reels, TikTok, YT Shorts, Pinterest Idea Pin |
 | Blog Image | 16:9 | 1200 x 630 | 0 | 1 | Blog post featured image |
-| Podcast Cover | 1:1 | 1400 x 1400 (2K res) | 0 | 1 | Podbean episode cover art (min 1400x1400 required) |
+| Podcast Cover | 1:1 | 1500 x 1500 (2K res) | 0 | 1 | Podbean episode cover art (min 1500x1500 required) |
 | Thumbnail | 16:9 | 1280 x 720 | As needed | As needed | YouTube Thumbnails |
 
 Weekly image cost: multiply the image count (23 per week with the podcast cover) by the per-image price from the Skill 74 price command above. Never quote a remembered figure.
@@ -1300,9 +1300,9 @@ Fish Audio S2 uses [square bracket] tags placed anywhere in the script. Tags aff
 
 ### Podcast Cover Image (Podbean Requirements)
 
-Podbean and Apple Podcasts require podcast artwork between 1400 x 1400 and 3000 x 3000 pixels, 1:1 square, JPEG or PNG, RGB color space, 72 dpi, under 500 KB file size. If the generated image exceeds 500 KB, resize it before uploading to GHL. Use ImageMagick: `convert input.png -resize 1400x1400 -quality 85 output.jpg` or increase JPEG compression until under 500 KB.
+Podbean and Apple Podcasts accept podcast artwork up to 3000 x 3000 pixels; the publish webhook and box media probe require at least 1500 x 1500 pixels, 1:1 square, JPEG or PNG, RGB color space, 72 dpi, under 500 KB file size. If the generated image exceeds 500 KB, resize it before uploading to GHL. Use ImageMagick: `convert input.png -resize 1500x1500 -quality 85 output.jpg` or increase JPEG compression until under 500 KB.
 
-**Generate one 1:1 cover via kie.ai GPT Image 2.6 Sunburst at 2K (1:1 is a supported ratio), then deliver it as a 1400 x 1400 JPEG.** A 1K output is about 1024 x 1024, below Podbean's 1400 x 1400 minimum, so request 2K (confirm with `kie_live_adapter.py validate`). Podbean accepts 1400 to 3000 px; the 2K output is inside that range, but export a 1400 x 1400 RGB JPEG under 500 KB so the same file also satisfies Skill 57's `AF-SM-PODCAST-COVER` band (exactly 1400 x 1400). Price: `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`.
+**Generate one 1:1 cover via kie.ai GPT Image 2.6 Sunburst at 2K (1:1 is a supported ratio), then deliver it as a 1500 x 1500 JPEG.** A 1K output is about 1024 x 1024, below the publisher's 1500 x 1500 minimum, so request 2K (confirm with `kie_live_adapter.py validate`). Podbean accepts up to 3000 x 3000 px; the 2K output is inside that range, and the publish webhook and box media probe require at least 1500 x 1500, so export a 1500 x 1500 RGB JPEG under 500 KB. Price: `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`.
 
 The image should visually represent the weekly theme and include the client's branding.
 
@@ -1491,7 +1491,7 @@ The agent does NOT publish directly to Podbean. Publishing goes through an n8n w
 **Publishing Flow:**
 1. Agent generates podcast audio via Fish Audio S2 (MP3, 192 kbps)
 2. Agent uploads the audio file to a public HTTPS host. GHL Media Library is the DEFAULT host; a Google Drive direct-download link is the sanctioned fallback when GHL credentials are down. NEVER send a Fish Audio URL directly to the webhook. It must go through GHL (or the Drive fallback) first.
-3. Agent generates the podcast cover image via kie.ai, generated with GPT Image 2.6 Sunburst per Section 8 (1400x1400, 1:1, JPEG or PNG). NEVER use WebP. Apple Podcasts rejects WebP.
+3. Agent generates the podcast cover image via kie.ai, generated with GPT Image 2.6 Sunburst per Section 8 (1500x1500 minimum, 1:1, JPEG or PNG). NEVER use WebP. Apple Podcasts rejects WebP.
 4. Agent uploads the cover image to the same host as step 2.
 5. **Before sending, run `python3 ~/.openclaw/skills/35-social-media-planner/scripts/validate_podcast_publish_payload.py podcast-publish-payload.json` and proceed only on exit 0.** This deterministic pre-flight verifies the REQUIRED fields below are present and non-null/non-empty in the payload, especially `image_url`, `client_last_name`, and `client_email`. A 2026-07-12 production incident sent a payload missing required fields, which crashed the automation mid-pipeline (audio already uploaded to Podbean) before a fail-closed entry guard existed on the n8n side. If step 3/4 (cover art generation/upload) did not complete and produce a real hosted `image_url`, or the client's last name/email are not known, DO NOT send the webhook request. Finish step 3/4 or notify the operator via Telegram first. n8n now refuses an incomplete or contract-v1 payload before making any Podbean call and sends an honest refusal (entry guard, GK-01/U63, extended for contract v2), but the agent must not rely on it as the primary check. It is a backstop, not a substitute for sending a complete payload.
 6. Agent sends the following JSON payload to the webhook, with the shared auth header.
@@ -1530,7 +1530,7 @@ Optional fields not shown above: `speaker` (appends "Inspired by [speaker]" to t
 - client_last_name: REQUIRED. Roster lookup key together with client_email. Trimmed, compared case-insensitively.
 - client_email: REQUIRED. Roster lookup key together with client_last_name. Trimmed, compared lowercased. Also the recipient of the success confirmation email.
 - client_first_name: optional. Display and email use only, never used for authorization.
-- audio_url / image_url: REQUIRED. Any HTTPS URL (not plain http). GHL Media Library is the DEFAULT host; Google Drive direct-download is the sanctioned fallback when GHL credentials are down. Image must be JPEG or PNG only (never WebP), 1:1, 1400x1400 minimum, under 500 KB, RGB. If image exceeds 500 KB, resize before uploading.
+- audio_url / image_url: REQUIRED. Any HTTPS URL (not plain http). GHL Media Library is the DEFAULT host; Google Drive direct-download is the sanctioned fallback when GHL credentials are down. Image must be JPEG or PNG only (never WebP), 1:1, 1500x1500 minimum, under 500 KB, RGB. If image exceeds 500 KB, resize before uploading.
 - title: The episode title as it should appear in podcast apps. Non-empty, 200 characters or fewer.
 - description: Show notes. Plain text or HTML. 3000 characters or fewer for cross-app compatibility.
 - publish_date: ISO 8601 format WITH time component (e.g., 2026-04-12T09:00:00). Timezone is Eastern (EST/EDT). Date-only strings will cause an error.
@@ -2324,7 +2324,7 @@ Plus 16:9 thumbnails (1280x720) for YouTube and blog featured image (1200x630) a
 | 60-second videos (9:16) | 2 | Day 1 (opener) + Day 7 (grand finale) |
 | Blog post | 1 | Day 7 |
 | Blog featured image | 1 | Day 7 |
-| Podcast cover image (1400x1400, 2K res) | 1 | Day 7 |
+| Podcast cover image (1500x1500, 2K res) | 1 | Day 7 |
 | Podcast script with emotion tags | 1 | Day 7 |
 | Podcast audio (via Fish Audio S2, 192 kbps) | 1 | Day 7 |
 
@@ -2523,7 +2523,7 @@ This section documents what the playbook covers, confirms completeness, and iden
 | Platform Specifications | Complete | Facebook, Instagram, LinkedIn, YouTube, TikTok, Pinterest. Image ratios, character limits, truncation points, carousel specs all documented. |
 | Image Production | Complete | kie.ai GPT Image 2.6 Sunburst for every image (owner order 2026-10-05, N43), 3:4 requested and cropped to 4:5. 4:5, 2:3, 9:16, 16:9, 1:1 ratios. Text overlay with creative fonts. Spelling QC. Family-friendly prompts. Brand colors from core files. |
 | Video Production | Complete | 2 videos per week (Day 1 opener, Day 7 finale). Veo 3.1 Lite (`veo3_lite`) default request through Skill 67 on kie.ai. FFmpeg merge with 192 kbps audio. Video model comparison table with no prices (live prices: Skill 74). |
-| Podcast Production | Complete | Fish Audio S2 with inline [square bracket] emotion tags. 192 kbps MP3 for Podbean. 1400x1400 cover image at 2K resolution. Example script with emotion tags. |
+| Podcast Production | Complete | Fish Audio S2 with inline [square bracket] emotion tags. 192 kbps MP3 for Podbean. 1500x1500 cover image at 2K resolution. Example script with emotion tags. |
 | Blog Post| Complete | 1,500-2,500 words. Soft pitch in the middle, intentional pitch at the end. SEO optimized. Featured image at 16:9. |
 | Email Newsletter | Complete | Tuesday 9 AM. TLDR at top, soft pitch at 25%, second soft pitch at 50%, intentional appointment pitch at end. 600-1,000 words. |
 | Carousel Strategy | Complete | Thursday release. ONE set of 4:5 images reused across Facebook, Instagram, LinkedIn (as PDF). Separate 9:16 for TikTok, 2:3 for Pinterest. Cost optimized. |
