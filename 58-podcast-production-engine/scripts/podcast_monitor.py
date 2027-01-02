@@ -303,7 +303,8 @@ def _run_one_task(task, script_dir, env, now_dt, lookback_since):
     else:
         script_path = os.path.join(script_dir, script_token)
     if not os.path.isfile(script_path):
-        # ok is null for a task that was never run because its script is absent.
+        # A task whose script is absent is off: ok is null (neither good nor
+        # failed), and it never counts toward a good run (_overall_good).
         return {"ok": None, "reason": "script missing, skipped"}
     args = _augment_lookback_days(argv[1:], lookback_since, now_dt)
     cmd = [sys.executable, script_path] + args
@@ -738,7 +739,8 @@ def _process_alerts(
                     )
 
     # Recovery: a group that had cases but none unhandled any more sends one
-    # recovery notice, only after a run in which no task failed.
+    # recovery notice, only after a run in which every required task and the
+    # daily sweep really passed.
     if checks_ok:
         for key in sorted(set(all_groups) - set(open_groups)):
             _recover_group(key, now_dt, script_dir, state_dir, undelivered_path)
@@ -838,6 +840,19 @@ def _daily_sweep(db_path, tasks, script_dir, env, previous_daily, now_dt):
 # ---------------------------------------------------------------------------
 # run command
 # ---------------------------------------------------------------------------
+def _overall_good(results, daily):
+    """Good only when every required task really passed and the daily sweep did.
+
+    A skipped task (ok null, its script absent), a task with no result, or a
+    daily sweep whose ok is not true never counts as good.
+    """
+    if not results:
+        return False
+    if not all(task.get("ok") is True for task in results.values()):
+        return False
+    return isinstance(daily, dict) and daily.get("ok") is True
+
+
 def cmd_run(args):
     tasks_path = args.tasks or os.path.join(
         _skill_root(), "config", "monitor-tasks.json"
@@ -909,13 +924,11 @@ def cmd_run(args):
             "reason": outcome["reason"],
         }
 
-    ran = [r for r in results.values() if r["ok"] is not None]
-    all_ok = bool(ran) and all(r["ok"] is True for r in ran)
-    checks_ok = not any(r["ok"] is False for r in results.values())
-
     daily = _daily_sweep(
         db_path, tasks, script_dir, env, previous.get("daily"), _now_utc()
     )
+    all_ok = _overall_good(results, daily)
+    checks_ok = all_ok
     _process_alerts(
         db_path, state_dir, script_dir, undelivered_path, deadlines, checks_ok
     )
