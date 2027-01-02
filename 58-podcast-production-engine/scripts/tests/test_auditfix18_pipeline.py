@@ -119,3 +119,43 @@ def test_basic_job_still_uses_the_single_voice_renderer(tmp_path):
     cmd = d._emit_step_command(11, "pj_1", row, {}, {}, cast_size=1)
     assert "generate_podcast_audio.sh" in cmd
     assert "generate_podcast_audio_multi.sh" not in cmd
+
+
+# --- (3) not in good standing stops the job before any spend ---------------
+
+def _next(args_ns, capsys):
+    rc = d.cmd_next(args_ns)
+    return rc, json.loads(capsys.readouterr().out)
+
+
+def test_not_in_good_standing_blocks_the_job_before_step_two(tmp_path, monkeypatch, capsys):
+    import argparse
+    db, job = _create(tmp_path)
+    monkeypatch.setattr(d, "_standing_check", lambda row, payload: {
+        "verdict": "not_in_good_standing", "detail": "not_in_good_standing"})
+    rc, out = _next(argparse.Namespace(job_id=job, db_path=str(db), json=True), capsys)
+    assert rc == d.EXIT_REFUSED
+    assert out["standing"] == "not_in_good_standing"
+    assert out["step"] is None and out["command"] is None
+    assert "you are not in good standing" in out["note"]
+    row = json.loads(_state(db, "get", "--job-id", job).stdout)
+    assert row["status"] == "blocked_standing"
+
+
+def test_good_standing_lets_step_two_run(tmp_path, monkeypatch, capsys):
+    import argparse
+    db, job = _create(tmp_path)
+    monkeypatch.setattr(d, "_standing_check", lambda row, payload: {
+        "verdict": "good_standing", "detail": ""})
+    rc, out = _next(argparse.Namespace(job_id=job, db_path=str(db), json=True), capsys)
+    assert rc == d.EXIT_OK and out["step"] == 2
+
+
+def test_unreachable_standing_check_is_fail_open_and_noted(tmp_path, monkeypatch, capsys):
+    import argparse
+    db, job = _create(tmp_path)
+    monkeypatch.setattr(d, "_standing_check", lambda row, payload: {
+        "verdict": "unreachable", "detail": "no endpoint configured"})
+    rc, out = _next(argparse.Namespace(job_id=job, db_path=str(db), json=True), capsys)
+    assert rc == d.EXIT_OK and out["step"] == 2
+    assert "unreachable (fail-open)" in out["standing_check"]

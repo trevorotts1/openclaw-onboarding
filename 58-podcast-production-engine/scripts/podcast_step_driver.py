@@ -85,6 +85,8 @@ import shlex
 import sqlite3
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # The driver's sibling module podcast_state.py is the engine's SOLE writer and
@@ -1333,6 +1335,113 @@ def _publish_guard(ps, db_path: str, job_id: str, row: dict):
 
 
 # ---------------------------------------------------------------------------
+# Step 1 standing pre-check: before any Step 2-plus work is emitted the driver
+# asks the operator's existing podcast-standing-check endpoint whether the
+# client is in good standing (SKILL.md STEP 1). Not in good standing moves the
+# job to blocked_standing and spends nothing. Endpoint unreachable here is
+# fail-OPEN (proceed and log); Step 15's publish gate stays fail-CLOSED.
+# ---------------------------------------------------------------------------
+_STANDING_HEADER = "X-Podcast-Publish-Token"
+_STANDING_TIMEOUT = 15
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # never replay the shared token to another location
+
+
+def _standing_check_url() -> str:
+    explicit = os.environ.get("PODBEAN_STANDING_CHECK_URL", "").strip()
+    if explicit:
+        return explicit
+    hook = os.environ.get("PODBEAN_PUBLISH_WEBHOOK_URL", "").strip()
+    suffix = "/webhook/podbean-publish"
+    if hook.endswith(suffix):
+        return hook[:-len(suffix)] + "/webhook/podcast-standing-check"
+    return ""
+
+
+def _standing_check(row: dict, payload: dict) -> dict:
+    """Ask the existing standing-check endpoint about this client.
+
+    Returns {"verdict": "good_standing" | "not_in_good_standing" | "unreachable",
+    "detail": ...}. Never prints the shared token value.
+    """
+    token = os.environ.get("PODBEAN_PUBLISH_TOKEN", "").strip()
+    url = _standing_check_url()
+    if not token or not url:
+        return {"verdict": "unreachable",
+                "detail": "standing-check endpoint or shared token is not configured"}
+    pl = payload or {}
+    last_name = str(row.get("submitter_last_name") or pl.get("last_name")
+                    or pl.get("client_last_name") or "").strip()
+    email = str(row.get("submitter_email") or pl.get("email")
+                or pl.get("client_email") or "").strip()
+    if not last_name or not email:
+        return {"verdict": "unreachable",
+                "detail": "client_last_name or client_email is missing from the job"}
+    body = {"client_last_name": last_name, "client_email": email}
+    podcast_id = os.environ.get("PODBEAN_PODCAST_ID", "").strip()
+    if podcast_id:
+        body["podcast_id"] = podcast_id
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", _STANDING_HEADER: token},
+        method="POST")
+    code = None
+    raw = b""
+    try:
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(request, timeout=_STANDING_TIMEOUT) as response:
+            code = getattr(response, "status", 200)
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        try:
+            raw = exc.read()
+        except Exception:  # noqa: BLE001 - body is optional
+            raw = b""
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return {"verdict": "unreachable",
+                "detail": "standing-check request failed: %s" % type(exc).__name__}
+    data = None
+    try:
+        data = json.loads(raw.decode("utf-8", "replace")) if raw else None
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    if data.get("good_standing") is False or data.get("reason") == "not_in_good_standing":
+        return {"verdict": "not_in_good_standing",
+                "detail": str(data.get("reason") or "not_in_good_standing")}
+    if code is not None and 200 <= code < 300 and data.get("good_standing") is True:
+        return {"verdict": "good_standing", "detail": ""}
+    return {"verdict": "unreachable",
+            "detail": "standing-check HTTP %s without a boolean good_standing"
+                      % (code if code is not None else "?")}
+
+
+def _block_job_standing(db_path: str, job_id: str) -> dict:
+    """Move a received job to blocked_standing through the sole state writer."""
+    cmd = [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+           "advance", "--job-id", job_id, "--to", "blocked_standing"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        return {"recorded": False, "detail": "advance could not run: %s" % exc}
+    detail = (proc.stderr or proc.stdout or "").strip()[:300]
+    if proc.returncode != EXIT_OK:
+        return {"recorded": False, "detail": detail or "advance exited %s" % proc.returncode}
+    try:
+        current = _load_job_row(_podcast_state(), db_path, job_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"recorded": False, "detail": "readback failed: %s" % exc}
+    if str(current.get("status") or "") != "blocked_standing":
+        return {"recorded": False, "detail": "status did not read back as blocked_standing"}
+    return {"recorded": True}
+
+
+# ---------------------------------------------------------------------------
 # Off-pipeline statuses (held / blocked / failed): the driver must report the
 # REAL state, never claim the run is done. These statuses are outside the linear
 # FORWARD_ORDER step table, so step resolution returns nothing for them; the
@@ -1804,14 +1913,50 @@ def cmd_next(args) -> int:
     payload = _load_payload(ps, db_path, args.job_id)
     flags = _resolve_preset_flags(ps, db_path, args.job_id, row)
 
+    # STEP 1 standing pre-check: before any Step 2-plus work (and any spend)
+    # ask the existing standing-check endpoint. Not in good standing blocks the
+    # job; an unreachable endpoint is fail-OPEN here and noted.
+    standing_note = ""
+    if str(row.get("status") or "") == "received":
+        standing = _standing_check(row, payload)
+        if standing.get("verdict") == "not_in_good_standing":
+            recorded = _block_job_standing(db_path, args.job_id)
+            note = ("you are not in good standing: nothing is produced or spent. "
+                    "The job is held in blocked_standing until standing returns "
+                    "to YES; blocked_standing %s"
+                    % ("recorded" if recorded.get("recorded") else
+                       "not recorded: %s" % (recorded.get("detail") or "unknown")))
+            out = {
+                "job_id": args.job_id,
+                "status": "blocked_standing" if recorded.get("recorded") else row.get("status"),
+                "step": None,
+                "name": None,
+                "done": False,
+                "command": None,
+                "standing": "not_in_good_standing",
+                "blocked_standing": recorded,
+                "note": note,
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s is not in good standing)" % args.job_id)
+                print("  %s" % note)
+            return EXIT_REFUSED
+        if standing.get("verdict") == "unreachable":
+            standing_note = ("standing pre-check unreachable (fail-open): %s"
+                             % (standing.get("detail") or "unknown"))
+
     # F26: a job paused at a gate emits no step. For duo and roundtable, an
     # included guest without a ready voice sample sets waiting_voice here.
     product = _job_product(row)
     cast_size = _cast_size(ps, db_path, args.job_id, row)
     gate = _gate_state(ps, db_path, args.job_id, row, product)
     if gate["gate"] != _GATE_NONE:
-        print(json.dumps(_gate_status_out(args.job_id, row, gate["gate"],
-                                          gate["note"]), ensure_ascii=False))
+        gate_out = _gate_status_out(args.job_id, row, gate["gate"], gate["note"])
+        if standing_note:
+            gate_out["standing_check"] = standing_note
+        print(json.dumps(gate_out, ensure_ascii=False))
         return EXIT_OK
 
     current = _current_step(ps, db_path, args.job_id, row, flags)
@@ -1941,6 +2086,8 @@ def cmd_next(args) -> int:
         "content_step": step in CONTENT_STEPS,
         "checkpoint": _checkpoint(args.job_id, step),
     }
+    if standing_note:
+        out["standing_check"] = standing_note
     if args.json:
         print(json.dumps(out, ensure_ascii=False))
     else:
