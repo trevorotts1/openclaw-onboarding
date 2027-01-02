@@ -16,8 +16,10 @@
 #   snapshot_id             the current snapshot id (may be empty)
 #   survey_version          the intake questionnaires manifest version
 #                           (config/questionnaires/index.json)
-#   workflows               each Convert and Flow workflow whose name carries
-#                           "podcast", with status Published or Draft
+#   workflows               each podcast engine workflow (a name carrying
+#                           "podcast" plus the known podcast workflow names,
+#                           never the retired 2026 07 workflow), with status
+#                           Published or Draft
 #   show_channel            the show's channel: channel_id and show_name from
 #                           the newest job destination.json, else the channel
 #                           setting (PODBEAN_PODCAST_ID)
@@ -238,6 +240,32 @@ def _display_status(raw):
     return str(raw or "").strip() or "Unknown"
 
 
+# Podcast workflows whose names do not carry the word "podcast", matched by
+# lowercase name prefix so trailing copy variants still match.
+PODCAST_WORKFLOW_PREFIXES = (
+    "01a - update facebook audience",
+    "07-guest interview invite",
+    "09-roundtable invite",
+    "10-roundtable reminder",
+    "11-roundtable all done",
+)
+# The 2026 legacy 07 workflow stays out of the rollout record.
+LEGACY_WORKFLOW_PREFIXES = (
+    "07-2nd podcast interview",
+)
+
+
+def _is_podcast_workflow(name):
+    """True for a podcast engine workflow: a name carrying "podcast" or one of
+    the known podcast workflow names, never the retired 2026 07 workflow."""
+    lower = str(name or "").strip().lower()
+    if not lower:
+        return False
+    if lower.startswith(LEGACY_WORKFLOW_PREFIXES):
+        return False
+    return "podcast" in lower or lower.startswith(PODCAST_WORKFLOW_PREFIXES)
+
+
 def _read_podcast_workflows(location):
     """GET only: list Convert and Flow workflows for the client location and keep
     the podcast ones. Uses the verify-podcast-ghl-workflows.py rail."""
@@ -254,9 +282,7 @@ def _read_podcast_workflows(location):
     workflows = []
     for row in rows:
         name = str(row.get("name") or "").strip()
-        # shortcut: podcast workflow filter is the word podcast in the name;
-        # extend the matcher when a podcast workflow drops the word.
-        if "podcast" not in name.lower():
+        if not _is_podcast_workflow(name):
             continue
         workflows.append({"name": name, "status": _display_status(row.get("status"))})
     workflows.sort(key=lambda item: (item["name"].lower(), item["status"]))
