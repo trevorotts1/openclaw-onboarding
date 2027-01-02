@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -43,6 +44,21 @@ from pathlib import Path
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 _SCRIPTS_DIR_STR = str(_SCRIPTS_DIR)
+_SKILL_ROOT = _SCRIPTS_DIR.parent
+
+# Conversation rules the cards set for guest products.
+ROUNDTABLE_MIN_GUEST_TURNS = 4
+# "No one speaks for more than about 45 seconds at a time" at the 140 words per
+# minute pacing target is about 105 spoken words; 120 allows the "about".
+TURN_WORD_LIMIT = 120
+# "about 25 percent" (2 to 4 guests) and "about 20 percent" (5 to 8 guests)
+# come from config/bands.json; the tolerance allows the word "about".
+SHARE_TOLERANCE_POINTS = 10.0
+DUO_HOST_SHARE_PERCENT = 40.0
+_DIRECTION_RE = re.compile(r"\[[^\]]*\]")
+_PAIRED_TAG_RE = re.compile(
+    r"</?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>", re.IGNORECASE)
+_SPEAKER_TAG_RE = re.compile(r"<\|speaker:\d+\|>")
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -272,8 +288,18 @@ def _resolve_speaker(speaker, by_index: dict, by_name: dict):
     return None
 
 
+def _spoken_words(text):
+    """Spoken word count of one turn: Drama 3 directions and word tags are
+    never spoken and are excluded, so only the actual answer words count."""
+    stripped = _DIRECTION_RE.sub(" ", text or "")
+    stripped = _PAIRED_TAG_RE.sub(" ", stripped)
+    stripped = _SPEAKER_TAG_RE.sub(" ", stripped)
+    return len(re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", stripped))
+
+
 def _map_turns(dialogue: dict):
-    """Return (guest cast entries, guest turns by index, violations)."""
+    """Return (guest cast entries, guest turns by index, every mapped turn,
+    violations)."""
     cast = _normalise_cast(dialogue.get("cast"))
     by_index = {}
     by_name = {}
@@ -285,6 +311,7 @@ def _map_turns(dialogue: dict):
     guest_by_index = {entry["index"]: entry for entry in guests}
     turns = dialogue.get("turns") or []
     guest_turns = {entry["index"]: [] for entry in guests}
+    mapped_turns = []
     violations = []
     for position, turn in enumerate(turns):
         if not isinstance(turn, dict):
@@ -301,6 +328,10 @@ def _map_turns(dialogue: dict):
             })
             continue
         if entry["role"] == "host" or entry["index"] == 0:
+            mapped_turns.append({
+                "turn": position, "role": "host", "index": entry["index"],
+                "name": entry["name"], "words": _spoken_words(text),
+            })
             continue
         guest = guest_by_index.get(entry["index"])
         if guest is None:
@@ -311,22 +342,142 @@ def _map_turns(dialogue: dict):
             continue
         guest_turns[guest["index"]].append(
             {"turn": position, "text": text[:4000]})
-    return guests, guest_turns, violations
+        mapped_turns.append({
+            "turn": position, "role": "guest", "index": guest["index"],
+            "name": guest["name"], "words": _spoken_words(text),
+        })
+    return guests, guest_turns, mapped_turns, violations
+
+
+def _load_length_bands():
+    """length_bands_by_product from config/bands.json (empty when unreadable)."""
+    try:
+        data = json.loads((_SKILL_ROOT / "config" / "bands.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    bands = data.get("length_bands_by_product")
+    return bands if isinstance(bands, dict) else {}
+
+
+def _host_share_target(product, guest_count):
+    """The host's approximate share of spoken words the cards set."""
+    if product == "duo":
+        return DUO_HOST_SHARE_PERCENT
+    rows = (_load_length_bands().get("roundtable") or {}).get("by_guests") or []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            lo = int(row["guests_min"])
+            hi = int(row["guests_max"])
+            share = float(row["host_share_percent"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if lo <= guest_count <= hi:
+            return share
+    if 2 <= guest_count <= 4:
+        return 25.0
+    if 5 <= guest_count <= 8:
+        return 20.0
+    return None
+
+
+def _conversation_violations(product, guests, guest_turns, mapped_turns):
+    """Structural rules for guest products: enough turns, turn length, and
+    fair shares of the spoken words."""
+    violations = []
+    if product == "roundtable":
+        for guest in guests:
+            count = len(guest_turns.get(guest["index"], []))
+            if count < ROUNDTABLE_MIN_GUEST_TURNS:
+                violations.append({
+                    "turn": None, "speaker": guest["name"],
+                    "rule": "roundtable_min_guest_turns",
+                    "reason": ("guest has %d turn(s); every Roundtable guest "
+                               "needs at least %d turns"
+                               % (count, ROUNDTABLE_MIN_GUEST_TURNS)),
+                })
+    if product not in ("duo", "roundtable"):
+        return violations
+    for turn in mapped_turns:
+        if turn["words"] > TURN_WORD_LIMIT:
+            violations.append({
+                "turn": turn["turn"], "speaker": turn["name"],
+                "rule": "turn_too_long",
+                "reason": ("turn has %d spoken words, over the about 45 "
+                           "second limit (%d words)"
+                           % (turn["words"], TURN_WORD_LIMIT)),
+            })
+    total = sum(turn["words"] for turn in mapped_turns)
+    if total <= 0:
+        return violations
+    host_words = sum(turn["words"] for turn in mapped_turns
+                     if turn["role"] == "host")
+    target = _host_share_target(product, len(guests))
+    if target is not None:
+        share = host_words * 100.0 / total
+        if abs(share - target) > SHARE_TOLERANCE_POINTS:
+            violations.append({
+                "turn": None, "speaker": "host", "rule": "host_share",
+                "reason": ("the host speaks %.1f percent of the spoken words; "
+                           "the card target is about %.0f percent"
+                           % (share, target)),
+            })
+        if product == "roundtable" and guests:
+            fair_guest_share = (100.0 - target) / len(guests)
+            for guest in guests:
+                words = sum(turn["words"] for turn in mapped_turns
+                            if turn["role"] == "guest"
+                            and turn["index"] == guest["index"])
+                share = words * 100.0 / total
+                if share < fair_guest_share / 2.0:
+                    violations.append({
+                        "turn": None, "speaker": guest["name"],
+                        "rule": "guest_fair_share",
+                        "reason": ("guest has %.1f percent of the spoken "
+                                   "words, under half of the fair guest share "
+                                   "(%.1f percent)"
+                                   % (share, fair_guest_share)),
+                    })
+    return violations
 
 
 # ---------------------------------------------------------------------------
 # The guest's own saved answers.
 # ---------------------------------------------------------------------------
-def _collect_strings(value, out: list) -> None:
+def _answer_strings(value, out: list) -> None:
     if isinstance(value, str):
         if value.strip():
             out.append(value.strip())
-    elif isinstance(value, dict):
-        for item in value.values():
-            _collect_strings(item, out)
     elif isinstance(value, list):
         for item in value:
-            _collect_strings(item, out)
+            _answer_strings(item, out)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _answer_strings(item, out)
+
+
+def _answers_file_text(data) -> list:
+    """Only the guest's actual answer values and pronunciation hint from one
+    answers file. Question wording, ids, version numbers and timestamps are
+    metadata and are never fed to the judge as evidence."""
+    parts = []
+    if not isinstance(data, dict):
+        return parts
+    answers = data.get("answers")
+    if isinstance(answers, list):
+        for entry in answers:
+            if isinstance(entry, dict):
+                _answer_strings(entry.get("answer"), parts)
+            else:
+                _answer_strings(entry, parts)
+    elif isinstance(answers, dict):
+        _answer_strings(answers, parts)
+    hint = data.get("pronunciation_hint")
+    if isinstance(hint, str) and hint.strip():
+        parts.append(hint.strip())
+    return parts
 
 
 def _guest_answers_text(job: dict, speaker_row: dict | None,
@@ -355,13 +506,13 @@ def _guest_answers_text(job: dict, speaker_row: dict | None,
         if not path.is_file():
             continue
         try:
-            _collect_strings(json.loads(path.read_text(encoding="utf-8")), parts)
+            parts.extend(_answers_file_text(
+                json.loads(path.read_text(encoding="utf-8"))))
         except (OSError, ValueError):
             continue
-    for key in ("display_name", "pronunciation_hint"):
-        value = (speaker_row or {}).get(key)
-        if isinstance(value, str) and value.strip():
-            parts.append(value.strip())
+    hint = (speaker_row or {}).get("pronunciation_hint")
+    if isinstance(hint, str) and hint.strip():
+        parts.append(hint.strip())
     job_contact = str(job.get("contact_id") or "")
     owns_survey = (contact and contact == job_contact) or (
         not contact and single_guest)
@@ -519,7 +670,10 @@ def run_check(job_id: str, db_path: str, state_dir: Path, explicit_dialogue):
     answers_dir = Path(os.path.dirname(os.path.abspath(db_path))) / "guest-answers"
     research_text = _research_text(ps, db_path, job_id)
 
-    guests, guest_turns, violations = _map_turns(dialogue)
+    guests, guest_turns, mapped_turns, violations = _map_turns(dialogue)
+    violations = list(violations)
+    violations.extend(_conversation_violations(
+        report["product"], guests, guest_turns, mapped_turns))
     single_guest = len(guests) == 1
     context = {
         "job_id": job_id,
@@ -529,7 +683,7 @@ def run_check(job_id: str, db_path: str, state_dir: Path, explicit_dialogue):
         "show_name": job.get("show_name") or "",
     }
 
-    report["violations"] = list(violations)
+    report["violations"] = violations
     total = 0
     supported_total = 0
     outside_any = False
