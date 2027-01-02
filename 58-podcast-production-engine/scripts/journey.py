@@ -1410,17 +1410,28 @@ def _derive_lead_rows(b, entity, ctx, h3_time):
     rec = entity.get("ledger")
     case = entity.get("intake_case")
     invitation_present = bool(entity.get("invitation_id"))
-    if rec or case:
+    if rec:
+        # Only a saved final intake receipt proves the survey arrived; an open
+        # intake case alone is a stop, never arrival proof.
         ev = {"proof": "survey_submitted",
               "submission_ref": entity.get("submission_ref"),
               "invitation_id_present": invitation_present,
               "contact_read": contact_read}
         b.add(2, "ok", _ev(ev), h3_time, NEXT_BY_HANDOFF[2], None, "engine")
+    elif case:
+        b.add(2, "unknown", _ev({"proof": "intake_case_only",
+                                 "kind": _text(case.get("kind")) or None,
+                                 "submission_ref": entity.get("submission_ref"),
+                                 "invitation_id_present": invitation_present,
+                                 "contact_read": contact_read}),
+              h3_time, "saved intake receipt", None, "operator")
     elif invitation_present:
-        b.add(2, "waiting_on_person", _ev({"proof": "invitation_sent",
-                                           "invitation_id_present": True,
-                                           "contact_read": contact_read}),
-              None, "guest submits the survey", None, "guest")
+        # Holding an invitation id is not proof a message was sent; the send
+        # receipt or the survey submission is the missing proof.
+        b.add(2, "unknown", _ev({"proof": "invitation_id_present",
+                                 "invitation_id_present": True,
+                                 "contact_read": contact_read}),
+              None, "invitation delivery receipt or survey submission", None, "operator")
     else:
         b.add(2, "unknown", _ev({"proof": "no_survey_evidence",
                                  "contact_read": contact_read}),
