@@ -121,6 +121,9 @@ EVENT_SOURCE = "podcast-event"
 EVENT_FOLDER_NAME = "events"
 EVENT_TERMINAL_DIRS = ("done", "failed", "unknown")
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# Guest mic refusal (audit fix): one extra field, screen, is voice or answer.
+MIC_REFUSED = "mic_refused"
+MIC_SCREENS = ("voice", "answer")
 JOB_EVENTS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "..", "job_events.py")
 EVENT_HANDLE_TIMEOUT_SECONDS = 900
@@ -443,6 +446,12 @@ def _event_validation_error(body):
     at = body.get("at")
     if not isinstance(at, str) or not at.strip():
         return "at"
+    if event_name == MIC_REFUSED:
+        screen = body.get("screen")
+        if screen is None and isinstance(body.get("data"), dict):
+            screen = body["data"].get("screen")
+        if screen not in MIC_SCREENS:
+            return "screen"
     return None
 
 
