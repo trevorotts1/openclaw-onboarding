@@ -195,9 +195,9 @@ Common options:
   --release-date <when>   contact.date_for_release (ISO 8601 or unix seconds);
                           a future value schedules the episode instead of publishing now
   --status <value>        force publish | draft | future (default derives from --release-date)
-  --type <value>          public | premium | private (default public); ignored
-                          in proxy mode (excluded from the v2 payload contract;
-                          episode_type is hardcoded to "full" server-side)
+  --type <value>          public | premium | private (default public); refused
+                          in proxy mode for private/premium (the v2 payload has
+                          no type field and the proxy publishes public only)
   --draft                 U044: create a Podbean DRAFT episode (status=draft)
                           instead of publishing, for full end-to-end verification
                           without going live. The draft is verified (fetched back)
@@ -1017,6 +1017,10 @@ if [ "$PROXY_MODE" = "1" ]; then
   # NO status field, so n8n would publish LIVE no matter what was asked here.
   # Refusing beats silently going live; use --dry-run or --test instead.
   if [ "$DRAFT_MODE" = "1" ] || [ "$STATUS_OVERRIDE" = "draft" ]; then die "--draft / --status draft are refused in publish-proxy mode: the n8n proxy has no draft field and would publish live; use --dry-run or --test"; fi
+  # Fail closed on a private or premium request: the publish-proxy contract v2
+  # payload has no type field and the workflow creates every episode as
+  # type=public, so a non-public request would silently publish publicly.
+  if [ "$EP_TYPE" != "public" ]; then die "--type ${EP_TYPE} is refused in publish-proxy mode: the n8n proxy publishes every episode as public; use broker or local mode for a private episode"; fi
   # -------------------------------------------------------- publish-proxy ----
   # Identity comes from the per-box env set by S58-U15 (never a CLI flag - the
   # operator provisions these once per box from the roster; the skill never

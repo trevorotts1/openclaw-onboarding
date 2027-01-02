@@ -898,6 +898,22 @@ class PodbeanPublishProxyTest(unittest.TestCase):
         self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 0,
                          "a draft request must never reach the publish call")
 
+    def test_proxy_private_type_is_refused_and_never_publishes_publicly(self):
+        # The publish-proxy contract has no type field and the workflow creates
+        # a public episode, so a private or premium request must be refused
+        # before any HTTP call rather than silently go public.
+        for kind in ("private", "premium"):
+            proc = self._run(
+                ["--audio-url", "https://media.example.test/a.mp3",
+                 "--image-url", "https://media.example.test/i.jpg",
+                 "--job-id", "pd-private-refused", "--type", kind],
+                env_extra=self._proxy_env(),
+            )
+            self.assertNotEqual(proc.returncode, 0, kind)
+            self.assertIn("--type", proc.stderr)
+            self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 0,
+                             "a non-public request must never reach the publish call")
+
     def test_proxy_release_date_with_offset_keeps_its_exact_moment(self):
         # 09:00 at +02:00 is 07:00 UTC; the offset must not be dropped and the
         # timestamp reparsed in the box's local timezone.
