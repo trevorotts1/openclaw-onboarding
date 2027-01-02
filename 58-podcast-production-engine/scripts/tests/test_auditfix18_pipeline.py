@@ -665,3 +665,12 @@ def test_scheduled_complete_episode_gets_no_share_kit_before_live(tmp_path, monk
     assert rc == d.EXIT_OK and out["scheduled"] is True
     assert out["step"] is None
     assert not log.exists()
+
+
+def test_a_future_release_time_is_recorded_on_the_job_row(tmp_path):
+    db, job = _create(tmp_path)
+    recorded = d._record_publish_timestamp(
+        str(db), job, "2031-01-01T00:00:00+00:00")
+    assert recorded["recorded"] is True
+    row = json.loads(_state(db, "get", "--job-id", job).stdout)
+    assert row["publish_timestamp"] == "2031-01-01T00:00:00+00:00"
