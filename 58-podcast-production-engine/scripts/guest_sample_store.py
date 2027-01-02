@@ -754,6 +754,28 @@ def _job_row(db_path, job_id):
     return rows[0] if rows else None
 
 
+def _job_show_name(db_path, job, contact_id):
+    """The job's show name from podcast_state.py's one lookup: stored payload,
+    then job row, then this guest's own invitation."""
+    if not os.path.isfile(db_path):
+        raise StateReadError("job database not found: %s" % db_path)
+    if _script_dir() not in sys.path:
+        sys.path.insert(0, _script_dir())
+    import podcast_state
+    uri = "file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(db_path), safe="/:")
+    conn = None
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = ON")
+        return podcast_state._job_show_name(conn, job, contact_id)
+    except sqlite3.Error as exc:
+        raise StateReadError("state database unreadable: %s" % exc)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _guest_speaker(db_path, job_id, contact_id):
     rows = _query(
         db_path,
@@ -1063,12 +1085,11 @@ def cmd_put(args, db_path, rules):
         raise StateReadError(detail or "invitation %s not found" % invitation_id)
     job_id = str(inv.get("job_id") or "")
     contact_id = str(inv.get("contact_id") or "")
-    show_name = str(inv.get("show_name") or "").strip()
     job = _job_row(db_path, job_id)
     if job is None:
         raise StateReadError("no job row for invitation %s" % invitation_id)
     client_id = str(job.get("client_id") or "")
-    show_name = show_name or str(job.get("show_name") or "").strip()
+    show_name = _job_show_name(db_path, job, contact_id)
     speaker = _guest_speaker(db_path, job_id, contact_id)
     if speaker is None:
         raise StateReadError("no guest speaker row for the invitation's job and guest")
