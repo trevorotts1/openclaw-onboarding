@@ -59,8 +59,10 @@ One run of the workflow, traced node by node:
 8. `Alerts - list messages to send` builds one message item per pending outbox row.
    `Alerts - send to operator route` sends each message (Telegram `sendMessage` on the
    separately configured operator route). `Alerts - record send result` and
-   `Outbox - record attempts` mark a confirmed send `sent` and count the attempt. A failed send
-   stays `pending` and is re-emitted and retried on the next run until it is confirmed.
+   `Outbox - record attempts` mark a confirmed send `sent` and count the attempt. A send is
+   confirmed only when the operator route returned a message id; a failed send or a reply with
+   no message id stays `pending`, is re-emitted and is retried on the next run until it is
+   confirmed.
 9. Nothing in this workflow reads the Command Center page or its API, and nothing depends on a
    box being up. With the dashboard closed and every box down, the schedule still runs and the
    operator route still receives the alerts.
@@ -263,9 +265,11 @@ counted that run.
   and warns again. The blocked warning is keyed by its reason and the box's last good read, so
   it is sent once while the same block lasts and again only after a later recovery. A config or
   state read failure is reported once per day while it lasts.
-- A message is retained as `pending` until a send is confirmed. A failed send stays pending,
-  is re-emitted on every run and retried, and is never lost and never silently re-created: an
-  `out_id` already in the outbox (pending or sent) is not duplicated.
+- A message is retained as `pending` until a send is confirmed by a returned message id
+  (`message_id` or `messageId`, direct or under `result`). A failed send, a missing result or a
+  reply without a message id stays pending, is re-emitted on every run and retried, and is
+  never lost and never silently re-created: an `out_id` already in the outbox (pending or
+  sent) is not duplicated.
 - Undelivered local alerts: the check-in returns the newest `pending_alerts` (up to 50, the
   limit `MAX_PENDING_ALERTS`) from the box's `alert-undelivered.json`, each with a stable `id`
   (sha256 of its identifying fields), and reports how many are waiting in
