@@ -1995,7 +1995,11 @@ def _sweep(conn, args, ctx):
                 c = dict(case)
                 if c["case_id"] in current_ids:
                     continue
-                ev = _ev_obj(c.get("evidence"))
+                saved = conn.execute(
+                    "SELECT evidence FROM podcast_journey WHERE journey_id = ? AND handoff = 3",
+                    (c.get("journey_id"),),
+                ).fetchone()
+                ev = _ev_obj(saved["evidence"]) if saved is not None else {}
                 observed = ev.get("observed_job_ids") if isinstance(ev, dict) else None
                 found_job = None
                 if isinstance(observed, list) and observed:
