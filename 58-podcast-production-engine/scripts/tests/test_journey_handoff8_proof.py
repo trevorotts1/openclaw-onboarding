@@ -57,13 +57,13 @@ class JourneyHandoff8ProofTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _add_job(self, job_id, fingerprint):
+    def _add_job(self, job_id, fingerprint, status="enrolling"):
         conn = J._connect(self.db)
         conn.execute(
             "INSERT INTO podcast_jobs (job_id, client_id, contact_id, "
             "submission_fingerprint, status, product, podbean_permalink, "
             "cover_image_url, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "cl1", "c1", fingerprint, "enrolling", "basic",
+            (job_id, "cl1", "c1", fingerprint, status, "basic",
              "https://example.invalid/episode", "https://example.invalid/cover.jpg",
              "2027-01-01T00:00:00Z", "2027-01-01T02:00:00Z"),
         )
@@ -134,6 +134,23 @@ class JourneyHandoff8ProofTest(unittest.TestCase):
         row = self._handoff8("job-old")
         self.assertEqual(row["state"], "unknown")
         self.assertEqual(json.loads(row["evidence"])["proof"], "link_back_artifact_only")
+
+    def test_old_artifact_derived_ok_row_is_rewritten_without_artifact(self):
+        self._add_job("job-early", "pd-early", status="in_qc")
+        conn = J._connect(self.db)
+        conn.execute(
+            "INSERT INTO podcast_journey (journey_id, job_id, handoff, state, evidence, "
+            "happened_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+            ("jrn-pd-early", "job-early", 8, "ok",
+             json.dumps({"proof": "link_back_artifact", "sha256": "abc"}),
+             "2027-01-01T02:00:00Z", "2027-01-01T02:00:00Z"),
+        )
+        conn.close()
+        self._sweep()
+        row = self._handoff8("job-early")
+        self.assertEqual(row["state"], "unknown")
+        self.assertEqual(json.loads(row["evidence"])["proof"],
+                         "published_no_link_readback")
 
 
 if __name__ == "__main__":

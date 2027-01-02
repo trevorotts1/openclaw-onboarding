@@ -1751,11 +1751,13 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     # Handoff 8: link back.
     existing8 = prev_rows.get(8) if prev_rows else None
     existing8_ok = bool(existing8 and existing8.get("state") == "ok")
+    prev8_unproven = False
     if existing8_ok:
         prev8_ev = _ev_obj(existing8.get("evidence"))
         if isinstance(prev8_ev, dict) and prev8_ev.get("proof") == "link_back_artifact":
             # An ok copied from a link-back artifact alone is not verify-link proof.
             existing8_ok = False
+            prev8_unproven = True
     mismatch_row = conn.execute(
         "SELECT * FROM podcast_cases WHERE kind = 'link_mismatch' "
         "AND state IN ('open','acknowledged') AND (journey_id = ? OR job_id = ?) "
@@ -1771,8 +1773,8 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
             mismatch = None
     art16 = [a for a in (arts.get("16") or []) if (a.get("kind") or "") == "link-back"]
     link_fail = status == "failed" and fs == 16
-    reached8 = (existing8_ok or mismatch is not None or bool(art16) or h7_state == "ok"
-                or rank >= STAGE_RANK["enrolling"] or link_fail)
+    reached8 = (existing8_ok or prev8_unproven or mismatch is not None or bool(art16)
+                or h7_state == "ok" or rank >= STAGE_RANK["enrolling"] or link_fail)
     if reached8:
         if mismatch is not None:
             ev = {"proof": "link_mismatch", "case_id": mismatch.get("case_id"),
