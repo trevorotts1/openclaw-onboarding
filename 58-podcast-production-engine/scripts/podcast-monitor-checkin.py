@@ -389,7 +389,7 @@ def _alert_identifier(entry):
 
 def _sanitize_pending_alerts(items):
     alerts = []
-    for entry in items[:MAX_PENDING_ALERTS]:
+    for entry in items[-MAX_PENDING_ALERTS:]:
         if not isinstance(entry, dict):
             continue
         episodes = entry.get("episodes")

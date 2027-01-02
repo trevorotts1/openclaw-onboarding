@@ -162,8 +162,8 @@ What the script does for one tick:
 - Answers one JSON object with only: `schema`, `status`, `ok`, `tick`, `box_key`, `ran_monitor`,
   `run_note`, `monitor_exit`, `last_run`, `fresh`, `last_good_run`, `tasks` (per task `ok`,
   `last_success`, safe `reason`), `missing_tasks`, `failed_tasks`, `config` (the three monitor
-  numbers), `pending_alerts` (sanitized from `alert-undelivered.json`, each with a stable `id`),
-  `pending_alerts_total`, `checked_at`.
+  numbers), `pending_alerts` (the newest 50 sanitized from `alert-undelivered.json`, each with a
+  stable `id`), `pending_alerts_total` (how many are waiting), `checked_at`.
 - Sanitizes every reason and message text: bearer and token shapes, hex runs of 32 or more,
   email addresses and phone numbers are replaced with `[redacted]`, text is truncated, and only
   the fields listed above leave the box. No credential, path, hostname or guest detail is
@@ -239,18 +239,23 @@ counted that run.
   stable identifier: `miss|<box_key>|<interval>|warned|escalated`,
   `reads|<box_key>|<sig>|<interval>`, `recover|<box_key>|<interval>`,
   `blocked|<box_key>|<interval>|<hash>`, `coverage|<hash>|<interval>`,
-  `coverage|recovered|<interval>`, `relay|<box_key>|<alert id>`, `config|<hash>|<day>`,
+  `coverage|recovered|<interval>`, `relay|<box_key>|<alert id>`,
+  `relay-backlog|<box_key>|<hash>`, `config|<hash>|<day>`,
   `state|unreadable|<day>`. A transition that recurs after a recovery gets a new interval
   suffix, so it warns again; the same transition re-evaluated in one interval keeps one id. A
   config or state read failure is reported once per day while it lasts.
 - A message is retained as `pending` until a send is confirmed. A failed send stays pending,
   is re-emitted on every run and retried, and is never lost and never silently re-created: an
   `out_id` already in the outbox (pending or sent) is not duplicated.
-- Undelivered local alerts: the check-in returns the sanitized `pending_alerts` from the box's
-  `alert-undelivered.json`, each with a stable `id` (sha256 of its identifying fields). The
-  alarm relays each one once by `relay|<box_key>|<alert id>` from any valid matching reply
-  (healthy, unhealthy or stale), appends the alert id to the message, and never edits or clears
-  the box file. An already-queued id is not queued again; a pending one is retried until
+- Undelivered local alerts: the check-in returns the newest `pending_alerts` (up to 50, the
+  limit `MAX_PENDING_ALERTS`) from the box's `alert-undelivered.json`, each with a stable `id`
+  (sha256 of its identifying fields), and reports how many are waiting in
+  `pending_alerts_total`. The alarm relays each listed alert once by `relay|<box_key>|<alert id>`
+  from any valid matching reply (healthy, unhealthy or stale), appends the alert id to the
+  message, and never edits or clears the box file. When `pending_alerts_total` is larger than
+  the list the alarm was given, it says so once per distinct total
+  (`relay-backlog|<box_key>|<hash>`): `PODCAST FLEET ALARM UNDELIVERED ALERTS WAITING` names how
+  many are waiting. An already-queued id is not queued again; a pending one is retried until
   confirmed.
 - The alarm sends no guest message, no survey, no episode, no publish or production workflow.
 
