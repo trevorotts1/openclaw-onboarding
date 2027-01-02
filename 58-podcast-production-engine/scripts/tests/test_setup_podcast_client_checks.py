@@ -423,5 +423,72 @@ class BrandImageTests(_Case):
         self.assertIn("cannot be read", str(caught.exception))
 
 
+class GuestSampleSettingsTests(_Case):
+    """The sheet folder and account reach the box openclaw.json env.vars and read back."""
+
+    FOLDER = "unit-test-guest-folder-ref"
+    ACCOUNT = "unit-test-guest-account-ref"
+
+    def setUp(self):
+        super().setUp()
+        self.config = os.path.join(self.dir, "openclaw.json")
+        Path(self.config).write_text(
+            json.dumps({
+                "gateway": {"port": 18789},
+                "env": {"vars": {"OTHER_SETTING": "keep-me"}},
+            }),
+            encoding="utf-8",
+        )
+        patcher = mock.patch.dict(os.environ, {"PODCAST_OPENCLAW_CONFIG": self.config})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ctx(self):
+        return {
+            "values": {
+                "private_recording_folder": {
+                    "folder_reference": self.FOLDER,
+                    "account_reference": self.ACCOUNT,
+                }
+            },
+            "receipts": self.receipts,
+        }
+
+    def test_writes_both_settings_and_reads_them_back(self):
+        status, note = SF._run_guest_sample_settings(self._ctx())
+        self.assertEqual(status, "OK")
+        self.assertIn("read back", note)
+        data = json.loads(Path(self.config).read_text(encoding="utf-8"))
+        self.assertEqual(data["env"]["vars"]["PODCAST_GUEST_SAMPLE_FOLDER_ID"], self.FOLDER)
+        self.assertEqual(data["env"]["vars"]["PODCAST_GUEST_SAMPLE_ACCOUNT"], self.ACCOUNT)
+        self.assertEqual(data["env"]["vars"]["OTHER_SETTING"], "keep-me")
+        self.assertEqual(data["gateway"], {"port": 18789})
+        self.assertNotIn(self.FOLDER, note)
+
+    def test_equal_values_are_read_back_and_not_rewritten(self):
+        SF._run_guest_sample_settings(self._ctx())
+        status, note = SF._run_guest_sample_settings(self._ctx())
+        self.assertEqual(status, "OK")
+        self.assertIn("already matched", note)
+
+    def test_missing_box_config_fails_naming_both_settings(self):
+        os.environ["PODCAST_OPENCLAW_CONFIG"] = os.path.join(self.dir, "absent.json")
+        status, note = SF._run_guest_sample_settings(self._ctx())
+        self.assertEqual(status, "FAIL")
+        self.assertIn("PODCAST_GUEST_SAMPLE_FOLDER_ID", note)
+        self.assertIn("PODCAST_GUEST_SAMPLE_ACCOUNT", note)
+
+    def test_unset_config_search_fails_naming_both_settings(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PODCAST_OPENCLAW_CONFIG", None)
+            with mock.patch.object(
+                SF, "OPENCLAW_CONFIG_PATHS", (os.path.join(self.dir, "none.json"),)
+            ):
+                status, note = SF._run_guest_sample_settings(self._ctx())
+        self.assertEqual(status, "FAIL")
+        self.assertIn("PODCAST_GUEST_SAMPLE_FOLDER_ID", note)
+        self.assertIn("PODCAST_GUEST_SAMPLE_ACCOUNT", note)
+
+
 if __name__ == "__main__":
     unittest.main()

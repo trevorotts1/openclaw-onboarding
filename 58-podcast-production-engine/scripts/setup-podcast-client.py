@@ -93,6 +93,14 @@ SHARE_FIELD_KEYS = (
 # process env, which the Command Center loads from its .env.local at boot.
 GUEST_HELP_PHONE_ENV = "PODCAST_GUEST_HELP_PHONE"
 
+# Gate G13: guest_sample_store.py reads the client's private Drive folder and
+# the Workspace account from the box openclaw.json env.vars (or process env).
+GUEST_SAMPLE_SETTINGS = (
+    ("PODCAST_GUEST_SAMPLE_FOLDER_ID", "folder_reference"),
+    ("PODCAST_GUEST_SAMPLE_ACCOUNT", "account_reference"),
+)
+OPENCLAW_CONFIG_PATHS = ("~/.openclaw/openclaw.json", "/data/.openclaw/openclaw.json")
+
 # The lost-survey check (F06) reads these two operations through Skill 44's
 # public adapter; the box capability record must enable them for this tenant.
 SURVEY_READ_OPS = ("surveys.list", "surveys.submissions.list")
@@ -1158,6 +1166,93 @@ def _run_guest_help_phone(ctx):
 
 
 # --------------------------------------------------------------------------- #
+# Guest sample box settings (gate G13): guest_sample_store.py reads the folder
+# and account from the box openclaw.json env.vars. Never prints either value.
+# --------------------------------------------------------------------------- #
+def _openclaw_config_path():
+    env = os.environ.get("PODCAST_OPENCLAW_CONFIG", "").strip()
+    if env:
+        return os.path.expanduser(env)
+    for candidate in OPENCLAW_CONFIG_PATHS:
+        path = os.path.expanduser(candidate)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def _run_guest_sample_settings(ctx):
+    """Write the sheet folder and account references to the box openclaw.json
+    env.vars and read both back."""
+    folder = ctx["values"]["private_recording_folder"]
+    wanted = [
+        (name, str(folder.get(key) or "").strip())
+        for name, key in GUEST_SAMPLE_SETTINGS
+    ]
+    path = _openclaw_config_path()
+    if not path:
+        return (
+            "FAIL",
+            "the box openclaw.json was not found, so PODCAST_GUEST_SAMPLE_FOLDER_ID "
+            "and PODCAST_GUEST_SAMPLE_ACCOUNT are not set",
+        )
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError:
+        return (
+            "FAIL",
+            "the box openclaw.json could not be read, so PODCAST_GUEST_SAMPLE_FOLDER_ID "
+            "and PODCAST_GUEST_SAMPLE_ACCOUNT are not set",
+        )
+    except ValueError:
+        return "FAIL", "the box openclaw.json is not valid JSON"
+    if not isinstance(data, dict):
+        return "FAIL", "the box openclaw.json is not a settings object"
+    env_section = data.get("env") if isinstance(data.get("env"), dict) else {}
+    variables = env_section.get("vars") if isinstance(env_section.get("vars"), dict) else {}
+    changed = False
+    for name, value in wanted:
+        if not value:
+            return "FAIL", "%s has no value in the sheet private recording folder" % name
+        if str(variables.get(name) or "").strip() != value:
+            variables[name] = value
+            changed = True
+    if changed:
+        env_section["vars"] = variables
+        data["env"] = env_section
+        try:
+            _atomic_private_write(path, json.dumps(data, indent=2) + "\n")
+        except OSError as exc:
+            return (
+                "FAIL",
+                "the box openclaw.json could not be written (%s)" % type(exc).__name__,
+            )
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            after = json.load(fh)
+    except (OSError, ValueError):
+        return "FAIL", "the box openclaw.json could not be read back"
+    after_vars = ((after or {}).get("env") or {}).get("vars") or {} if isinstance(after, dict) else {}
+    for name, value in wanted:
+        if str(after_vars.get(name) or "").strip() != value:
+            return "FAIL", "%s did not read back equal to the sheet %s" % (
+                name,
+                dict(GUEST_SAMPLE_SETTINGS)[name],
+            )
+    if changed:
+        return (
+            "OK",
+            "set and read back PODCAST_GUEST_SAMPLE_FOLDER_ID and "
+            "PODCAST_GUEST_SAMPLE_ACCOUNT in the box openclaw.json env.vars",
+        )
+    return (
+        "OK",
+        "PODCAST_GUEST_SAMPLE_FOLDER_ID and PODCAST_GUEST_SAMPLE_ACCOUNT already "
+        "matched the sheet and were read back",
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Convert and Flow custom values for the invite hooks (after the snapshot)
 # --------------------------------------------------------------------------- #
 GHL_BASE = "https://services.leadconnectorhq.com"
@@ -2184,6 +2279,27 @@ def build_steps(values):
                 "last_run; the alarm reads monitor-status.json, not exit status alone."
             ),
             "undo": "Remove only this box's enrollment; keep the alarm and other boxes in place.",
+        },
+        {
+            "id": "guest_sample_settings",
+            "kind": "auto",
+            "title": "Set the guest sample folder and account box settings",
+            "does": (
+                "Write the sheet private_recording_folder.folder_reference and "
+                "account_reference as PODCAST_GUEST_SAMPLE_FOLDER_ID and "
+                "PODCAST_GUEST_SAMPLE_ACCOUNT in the box openclaw.json env.vars, the settings "
+                "guest_sample_store.py reads for gate G13, keeping every other setting, then "
+                "read both back. Never prints either value."
+            ),
+            "readback": (
+                "The box openclaw.json env.vars reads back PODCAST_GUEST_SAMPLE_FOLDER_ID equal "
+                "to the sheet folder_reference and PODCAST_GUEST_SAMPLE_ACCOUNT equal to the "
+                "sheet account_reference; an equal existing value is read back and not rewritten."
+            ),
+            "undo": (
+                "Restore the prior two entries in the box openclaw.json env.vars, or remove them."
+            ),
+            "run": _run_guest_sample_settings,
         },
         {
             "id": "survey_links",

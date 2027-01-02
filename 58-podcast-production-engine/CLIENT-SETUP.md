@@ -153,8 +153,8 @@ address for Roundtable reminders.
 | `public_routes.dashboard_url` | Podcast dashboard address | https; all three different |
 | `public_routes.hooks_url` | Hooks address | https |
 | `public_routes.guest_base_url` | Command Center public address (the guest pages live at `/guest/connect` and `/guest/<token>`) | https |
-| `private_recording_folder.folder_reference` | Private recording folder reference (G13) | nonblank reference; never a shared default |
-| `private_recording_folder.account_reference` | The account reference that reaches it | nonblank reference |
+| `private_recording_folder.folder_reference` | Private recording folder reference (G13); written as box setting `PODCAST_GUEST_SAMPLE_FOLDER_ID` and read back | nonblank reference; never a shared default |
+| `private_recording_folder.account_reference` | The account reference that reaches it; written as box setting `PODCAST_GUEST_SAMPLE_ACCOUNT` and read back | nonblank reference |
 
 ### Models, brand, sender, Facebook
 
@@ -311,7 +311,8 @@ already keep private.
 | 19 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
 | 20 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
 | 21 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 22 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 22 | `guest_sample_settings` | auto | Write `PODCAST_GUEST_SAMPLE_FOLDER_ID` and `PODCAST_GUEST_SAMPLE_ACCOUNT` into the box `openclaw.json` `env.vars` from the sheet private recording folder references and read both back. |
+| 23 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -605,7 +606,26 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 22. survey_links (manual, last, after G10)
+### 22. guest_sample_settings (auto)
+
+Writes the sheet `private_recording_folder.folder_reference` as
+`PODCAST_GUEST_SAMPLE_FOLDER_ID` and `private_recording_folder.account_reference`
+as `PODCAST_GUEST_SAMPLE_ACCOUNT` in the box `openclaw.json` `env.vars` (the
+file comes from `PODCAST_OPENCLAW_CONFIG`, else `~/.openclaw/openclaw.json`,
+else `/data/.openclaw/openclaw.json`), the settings `guest_sample_store.py`
+reads for gate G13. Every other setting is kept; neither value is printed.
+
+Read-back: the box `openclaw.json` `env.vars` reads back
+`PODCAST_GUEST_SAMPLE_FOLDER_ID` equal to the sheet `folder_reference` and
+`PODCAST_GUEST_SAMPLE_ACCOUNT` equal to the sheet `account_reference`. An equal
+existing value is read back and not rewritten. A missing or unreadable
+`openclaw.json` or a value that does not read back fails the step and the setup
+stays incomplete.
+
+Undo: restore the prior two entries in the box `openclaw.json` `env.vars`, or
+remove them.
+
+### 23. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -744,6 +764,9 @@ After `journey_sweep`, `monitor_run` and `rollout_record`:
 - One fresh check-in exists for this box in the fleet alarm (F47).
 - The Command Center `.env.local` holds `PODCAST_GUEST_HELP_PHONE` equal to the
   sheet help phone, so the guest receipt page shows the show's help contact.
+- The box `openclaw.json` `env.vars` holds `PODCAST_GUEST_SAMPLE_FOLDER_ID` and
+  `PODCAST_GUEST_SAMPLE_ACCOUNT` equal to the sheet private recording folder
+  references, so the guest sample storage has its folder and account (G13).
 - All three share kit contact fields (`podcast_share_square`,
   `podcast_share_story`, `podcast_share_caption`) exist in the client location.
 - The box capability record is loaded by Skill 44 and admits `surveys.list` and
