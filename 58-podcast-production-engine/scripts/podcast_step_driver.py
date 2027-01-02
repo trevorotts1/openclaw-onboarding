@@ -532,7 +532,7 @@ def _speaker_rows(ps, db_path: str, job_id: str) -> list:
     conn = ps.connect(db_path)
     try:
         rows = conn.execute(
-            "SELECT speaker_index, role, sample_state, included "
+            "SELECT speaker_id, contact_id, speaker_index, role, sample_state, included "
             "FROM podcast_speakers WHERE job_id = ?", (job_id,)
         ).fetchall()
     except sqlite3.Error:
@@ -2350,6 +2350,66 @@ def _boundary_command(env_name: str, default: list[str]) -> list[str]:
     return shlex.split(configured) if configured else default
 
 
+def _link_back_contacts(ps, db_path: str, job_id: str, row: dict) -> list:
+    """The job contact plus every included guest contact, deduped in order."""
+    contacts = []
+    job_contact = str(row.get("contact_id") or "").strip()
+    if job_contact:
+        contacts.append(job_contact)
+    for speaker in _included_guest_rows(ps, db_path, job_id):
+        contact_id = str(speaker.get("contact_id") or "").strip()
+        if contact_id and contact_id not in contacts:
+            contacts.append(contact_id)
+    if not contacts:
+        raise StepDriverError("Step 16 has no contact record to link back to")
+    return contacts
+
+
+def _run_delivery_link_check(db_path: str, job_id: str, work_dir: Path) -> dict:
+    """Run delivery_tracker.py verify-link --job-id just before delivery.
+
+    The tracker reads the job database through PODCAST_DB_PATH, so the driver
+    passes its own database path in the child environment.
+    """
+    command = _boundary_command(
+        "PODCAST_DELIVERY_CHECK_CMD",
+        [sys.executable, _script("delivery_tracker.py"), "verify-link"]) + [
+        "--job-id", job_id]
+    env = dict(os.environ)
+    env["PODCAST_DB_PATH"] = db_path
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=300, check=False, env=env)
+    except Exception as exc:  # noqa: BLE001 - fail closed before delivery
+        return {"ok": False, "returncode": None,
+                "detail": "delivery link check could not run: %s" % exc}
+    public = None
+    if proc.stdout:
+        try:
+            public = json.loads(proc.stdout)
+        except ValueError:
+            public = None
+    detail = (proc.stderr or proc.stdout or "").strip()[:300]
+    out = {"ok": proc.returncode == EXIT_OK, "returncode": proc.returncode,
+           "detail": detail}
+    if isinstance(public, dict):
+        out["status"] = public.get("status")
+        out["state"] = public.get("state")
+        out["matched"] = public.get("matched")
+        if public.get("reason"):
+            out["reason"] = public.get("reason")
+        if public.get("error"):
+            out["error"] = public.get("error")
+    evidence = work_dir / "step-17-delivery-link-check.json"
+    try:
+        evidence.write_text(json.dumps({"returncode": proc.returncode,
+                                        "output": public}, ensure_ascii=False),
+                            encoding="utf-8")
+    except OSError:
+        pass
+    return out
+
+
 def cmd_link_back(args) -> int:
     """Execute the established CAF field-layer Step 16, with no prose shim."""
     ps = _podcast_state()
@@ -2375,27 +2435,37 @@ def cmd_link_back(args) -> int:
         values["contact.book_teaser"] = row["book_teaser_url"]
     work_dir = Path(args.work_dir or (Path(args.state_dir) / "jobs" / args.job_id))
     work_dir.mkdir(parents=True, exist_ok=True)
-    values_file = work_dir / "step-16-link-back-values.json"
-    values_file.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
-    command = _boundary_command("PODCAST_FIELD_LAYER_CMD",
-                                [sys.executable, "-m", "caf.field_layer.cli"]) + ["--json", "--state-dir",
-               args.state_dir, "--payload-location-id", row["location_id"], "write-back",
-               "--contact-id", row["contact_id"], "--values-file", str(values_file)]
-    result = subprocess.run(command, cwd=str(_SCRIPTS_DIR), text=True,
-                            capture_output=True, check=False)
-    try:
-        public = json.loads(result.stdout or "{}")
-    except json.JSONDecodeError:
-        public = {}
-    if result.returncode != 0 or public.get("status") != "ok" or public.get("read_back_pass") is not True:
-        raise StepDriverError("Step 16 field write/read-back failed: " +
-                              (result.stderr.strip() or result.stdout.strip() or "unknown error"))
+    contacts = _link_back_contacts(ps, db_path, args.job_id, row)
+    results = []
+    for position, contact_id in enumerate(contacts):
+        suffix = "" if len(contacts) == 1 else "-%d" % (position + 1)
+        values_file = work_dir / ("step-16-link-back-values%s.json" % suffix)
+        values_file.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
+        command = _boundary_command("PODCAST_FIELD_LAYER_CMD",
+                                    [sys.executable, "-m", "caf.field_layer.cli"]) + ["--json", "--state-dir",
+                   args.state_dir, "--payload-location-id", row["location_id"], "write-back",
+                   "--contact-id", contact_id, "--values-file", str(values_file)]
+        result = subprocess.run(command, cwd=str(_SCRIPTS_DIR), text=True,
+                                capture_output=True, check=False)
+        try:
+            public = json.loads(result.stdout or "{}")
+        except json.JSONDecodeError:
+            public = {}
+        if (result.returncode != 0 or public.get("status") != "ok"
+                or public.get("read_back_pass") is not True):
+            raise StepDriverError(
+                "Step 16 field write/read-back failed for contact %s: %s"
+                % (contact_id,
+                   result.stderr.strip() or result.stdout.strip() or "unknown error"))
+        results.append({"contact_id": contact_id, **public})
+    evidence_payload = results[0] if len(results) == 1 else {"contacts": results}
     evidence = work_dir / "step-16-link-back-result.json"
-    evidence.write_text(json.dumps(public, ensure_ascii=False), encoding="utf-8")
+    evidence.write_text(json.dumps(evidence_payload, ensure_ascii=False),
+                        encoding="utf-8")
     artifact = _record_boundary_artifact(db_path, args.job_id, 16, "link-back", evidence)
     receipt = _complete_checkpoint(db_path, args.job_id, 16, evidence)
     out = {"job_id": args.job_id, "step": 16, "link_back_verified": True,
-           "artifact": artifact, "receipt": receipt}
+           "contacts": contacts, "artifact": artifact, "receipt": receipt}
     print(json.dumps(out, ensure_ascii=False) if args.json else "LINK-BACK RECORDED")
     return EXIT_OK
 
@@ -2434,6 +2504,16 @@ def cmd_terminal_action(args) -> int:
             conn.close()
         if proof is None:
             raise StepDriverError("Step 17 enrollment refused: no verified Step 16 link-back artifact")
+        # The delivery link check runs here, after link-back and just before
+        # the enrollment that triggers guest delivery: a mismatch holds delivery.
+        delivery_check = _run_delivery_link_check(db_path, args.job_id, work_dir)
+        if not delivery_check.get("ok"):
+            raise StepDriverError(
+                "Step 17 delivery link check did not pass (exit %s): %s. Delivery "
+                "is held; fix the episode link and run again."
+                % (delivery_check.get("returncode"),
+                   delivery_check.get("reason") or delivery_check.get("error")
+                   or delivery_check.get("detail") or "link not matched"))
         job_file = work_dir / "step-17-enrollment-job.json"
         job_file.write_text(json.dumps(_job_record(ps, db_path, args.job_id,
                                                    link_back_verified=True), ensure_ascii=False),
@@ -2458,6 +2538,8 @@ def cmd_terminal_action(args) -> int:
     receipt = _complete_checkpoint(db_path, args.job_id, 17, evidence)
     out = {"job_id": args.job_id, "step": 17, "kind": kind,
            "artifact": artifact, "receipt": receipt}
+    if row.get("mode") != "personal_podcast_style":
+        out["delivery_link_check"] = delivery_check
     print(json.dumps(out, ensure_ascii=False) if args.json else "TERMINAL ACTION RECORDED")
     return EXIT_OK
 

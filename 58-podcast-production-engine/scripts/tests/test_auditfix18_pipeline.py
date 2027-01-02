@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -442,3 +443,126 @@ def test_a_release_time_in_the_past_is_live_and_gets_step_sixteen(tmp_path, caps
     assert rc == d.EXIT_OK
     assert out["step"] == 16
     assert "link-back" in out["command"]
+
+
+# --- (10) link goes to every included guest and the link check runs before delivery
+
+def test_link_back_writes_the_finished_link_to_every_included_guest(tmp_path, monkeypatch, capsys):
+    import argparse
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path, product="duo")
+    _speaker(db, job, 1, contact="guest-a")
+    _speaker(db, job, 2, contact="guest-b")
+    outputs = {
+        "episode_title": "T", "episode_description": "D",
+        "episode_package_url": "https://x/pkg", "speech_script_url": "https://x/script",
+        "podbean_permalink": "https://x/live",
+    }
+    for field, value in outputs.items():
+        _state(db, "output", "--job-id", job, "--field", field, "--value", value, env=env)
+    cp = d._checkpoint(job, 16)
+    _state(db, "receipt", "begin", "--job-id", job, "--step", "16",
+           "--action", cp["action"], "--idempotency-key", cp["idempotency_key"], env=env)
+    log = tmp_path / "field.log"
+    fake = tmp_path / "fake_field.py"
+    fake.write_text(
+        "import json, os, sys\n"
+        "argv = sys.argv[1:]\n"
+        "contact = argv[argv.index('--contact-id') + 1]\n"
+        "values = json.load(open(argv[argv.index('--values-file') + 1], encoding='utf-8'))\n"
+        "open(os.environ['FAKE_FIELD_LOG'], 'a', encoding='utf-8').write("
+        "json.dumps({'contact': contact, 'values': values}) + '\\n')\n"
+        "print(json.dumps({'status': 'ok', 'read_back_pass': True}))\n",
+        encoding="utf-8")
+    monkeypatch.setenv("FAKE_FIELD_LOG", str(log))
+    monkeypatch.setenv("PODCAST_FIELD_LAYER_CMD", "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(fake))))
+    monkeypatch.setenv("PODCAST_ENGINE_STATE_DIR", str(tmp_path / "state"))
+    rc = d.cmd_link_back(argparse.Namespace(
+        job_id=job, db_path=str(db), state_dir=str(tmp_path / "state"),
+        work_dir=str(tmp_path / "work"), json=True))
+    out = json.loads(capsys.readouterr().out)
+    assert rc == d.EXIT_OK and out["link_back_verified"] is True
+    assert out["contacts"] == ["contact-test", "guest-a", "guest-b"]
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [entry["contact"] for entry in entries] == ["contact-test", "guest-a", "guest-b"]
+    for entry in entries:
+        assert entry["values"]["contact.podcast_survey_episode_url"] == "https://x/live"
+
+
+def _terminal_job(tmp_path):
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path)
+    proof = tmp_path / "link-back.json"
+    proof.write_text(json.dumps({"status": "ok", "read_back_pass": True}), encoding="utf-8")
+    _state(db, "artifact", "--job-id", job, "--step", "16", "--kind", "link-back",
+           "--file", proof, env=env)
+    cp = d._checkpoint(job, 17)
+    _state(db, "receipt", "begin", "--job-id", job, "--step", "17",
+           "--action", cp["action"], "--idempotency-key", cp["idempotency_key"], env=env)
+    return db, job
+
+
+def _fake_boundaries(tmp_path):
+    log = tmp_path / "boundary.log"
+    link = tmp_path / "fake_link_check.py"
+    link.write_text(
+        "import json, os, sys\n"
+        "open(os.environ['FAKE_BOUNDARY_LOG'], 'a', encoding='utf-8').write("
+        "json.dumps({'stage': 'link-check', 'argv': sys.argv[1:]}) + '\\n')\n"
+        "rc = int(os.environ.get('FAKE_LINK_RC', '0'))\n"
+        "if rc:\n"
+        "    print(json.dumps({'status': 'held', 'state': 'link_mismatch', "
+        "'matched': False, 'reason': 'episode link mismatch'}))\n"
+        "    sys.exit(rc)\n"
+        "print(json.dumps({'status': 'ok', 'matched': True, 'hold': 'no'}))\n",
+        encoding="utf-8")
+    enroll = tmp_path / "fake_enroll.py"
+    enroll.write_text(
+        "import json, os\n"
+        "open(os.environ['FAKE_BOUNDARY_LOG'], 'a', encoding='utf-8').write("
+        "json.dumps({'stage': 'enroll'}) + '\\n')\n"
+        "print(json.dumps({'verified': True}))\n",
+        encoding="utf-8")
+    return log, link, enroll
+
+
+def test_delivery_link_check_runs_before_enrollment(tmp_path, monkeypatch, capsys):
+    import argparse
+    log, link, enroll = _fake_boundaries(tmp_path)
+    db, job = _terminal_job(tmp_path)
+    monkeypatch.setenv("FAKE_BOUNDARY_LOG", str(log))
+    monkeypatch.setenv("FAKE_LINK_RC", "0")
+    monkeypatch.setenv("PODCAST_DELIVERY_CHECK_CMD", "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(link))))
+    monkeypatch.setenv("PODCAST_ENROLLMENT_CMD", "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(enroll))))
+    monkeypatch.setenv("PODCAST_ENGINE_STATE_DIR", str(tmp_path / "state"))
+    rc = d.cmd_terminal_action(argparse.Namespace(
+        job_id=job, db_path=str(db), state_dir=str(tmp_path / "state"),
+        work_dir=str(tmp_path / "work"), json=True))
+    out = json.loads(capsys.readouterr().out)
+    assert rc == d.EXIT_OK
+    assert out["delivery_link_check"]["ok"] is True
+    stages = [json.loads(line)["stage"]
+              for line in log.read_text(encoding="utf-8").splitlines()]
+    assert stages == ["link-check", "enroll"]
+    check = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert "--job-id" in check["argv"] and job in check["argv"]
+
+
+def test_a_held_link_check_stops_delivery(tmp_path, monkeypatch):
+    import argparse
+    log, link, enroll = _fake_boundaries(tmp_path)
+    db, job = _terminal_job(tmp_path)
+    monkeypatch.setenv("FAKE_BOUNDARY_LOG", str(log))
+    monkeypatch.setenv("FAKE_LINK_RC", "4")
+    monkeypatch.setenv("PODCAST_DELIVERY_CHECK_CMD", "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(link))))
+    monkeypatch.setenv("PODCAST_ENROLLMENT_CMD", "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(enroll))))
+    monkeypatch.setenv("PODCAST_ENGINE_STATE_DIR", str(tmp_path / "state"))
+    with pytest.raises(d.StepDriverError) as excinfo:
+        d.cmd_terminal_action(argparse.Namespace(
+            job_id=job, db_path=str(db), state_dir=str(tmp_path / "state"),
+            work_dir=str(tmp_path / "work"), json=True))
+    assert "delivery link check did not pass" in str(excinfo.value)
+    assert "episode link mismatch" in str(excinfo.value)
+    stages = [json.loads(line)["stage"]
+              for line in log.read_text(encoding="utf-8").splitlines()]
+    assert stages == ["link-check"]

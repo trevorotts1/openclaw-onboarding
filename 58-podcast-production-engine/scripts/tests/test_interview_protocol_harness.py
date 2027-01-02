@@ -216,6 +216,7 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
     fake.write_text("""import json, os, sys\nlog=os.environ['PODCAST_HARNESS_LOG']\na=json.loads(open(log).read()) if os.path.exists(log) else []\na.append(sys.argv[1]); open(log,'w').write(json.dumps(a))\nprint(json.dumps({'status':'ok','read_back_pass':True,'verified':True,'workflows':{'04':{'eligible':True},'06':{'verified':True}}}))\n""", encoding="utf-8")
     env = dict(os.environ, PODCAST_HARNESS_LOG=str(log),
                PODCAST_FIELD_LAYER_CMD="%s %s field" % (sys.executable, fake),
+               PODCAST_DELIVERY_CHECK_CMD="%s %s verify" % (sys.executable, fake),
                PODCAST_ENROLLMENT_CMD="%s %s enroll" % (sys.executable, fake))
     step16_order = data(driver("next", "--job-id", job))
     assert step16_order["step"] == 16 and " link-back --job-id " in step16_order["command"]
