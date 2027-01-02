@@ -119,6 +119,24 @@ with different slugs and different channels.
 | `shows[].expected_channel` | The show's expected Podbean channel | 6 to 64 chars `[A-Za-z0-9_-]`; never shared |
 | `shows[].host_voice_reference` | The show's saved host voice reference | nonblank; never printed |
 
+### Intake surveys
+
+The client's own two intake surveys, one entry per show mode the client uses
+(`personal_podcast_style` and `interview_style_podcast`; only the modes named in
+`shows` are required). The lost-survey check (`intake_reconcile.py`, F06) reads
+these from `intake-surveys.json` beside the job database and pairs each
+submission only with a job of the same show.
+
+| Field | What to enter | Checked as |
+| --- | --- | --- |
+| `intake_surveys.personal_podcast_style.name` | Name of the personal show's intake survey | nonblank when the personal show is in `shows`; not shared with the other survey |
+| `intake_surveys.personal_podcast_style.survey_id` | Convert and Flow survey id of the personal show's intake survey | nonblank when the personal show is in `shows`; not shared |
+| `intake_surveys.interview_style_podcast.name` | Name of the interview show's intake survey | nonblank when the interview show is in `shows`; not shared |
+| `intake_surveys.interview_style_podcast.survey_id` | Convert and Flow survey id of the interview show's intake survey | nonblank when the interview show is in `shows`; not shared |
+
+The plain labels above name the values in a blank-field stop, for example
+"Enter the personal show intake survey name. Nothing changed."
+
 ### Products and invite hooks
 
 Product fixed values are `basic`, `duo` and `roundtable`. Set `used` true only
@@ -303,21 +321,22 @@ already keep private.
 | 6 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses and `be_featured_link` for the Facebook reminder texts; unused products reported off. |
 | 7 | `share_fields` | auto | Check the three share kit contact fields exist: `podcast_share_square`, `podcast_share_story`, `podcast_share_caption`; stop with a clear message if not. |
 | 8 | `survey_reads` | auto | Verify `surveys.list` and `surveys.submissions.list` for this location through Skill 44's public adapter, then write the box capability record; fail when a read is not verified. |
-| 9 | `department` | auto | Materialize the podcast department agent and verify it. |
-| 10 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
-| 11 | `activation_health` | auto | Check all four activation layers. |
-| 12 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
-| 13 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
-| 14 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
-| 15 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
-| 16 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
-| 17 | `survey_reminders` | manual | Add the partial-survey entry trigger on the reminder workflows 02 and 02a so a half-done survey starts the reminder; keep them Draft and off until activation. |
-| 18 | `journey_sweep` | auto | `journey.py sweep`. |
-| 19 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
-| 20 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
-| 21 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 22 | `guest_sample_settings` | auto | Write `PODCAST_GUEST_SAMPLE_FOLDER_ID` and `PODCAST_GUEST_SAMPLE_ACCOUNT` into the box `openclaw.json` `env.vars` from the sheet private recording folder references and read both back. |
-| 23 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 9 | `intake_surveys` | auto | Write the sheet intake survey name and id per show mode to `intake-surveys.json` beside the job database for the lost-survey check and read it back. |
+| 10 | `department` | auto | Materialize the podcast department agent and verify it. |
+| 11 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
+| 12 | `activation_health` | auto | Check all four activation layers. |
+| 13 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
+| 14 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
+| 15 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
+| 16 | `fb_inspect` | auto | Read-only Facebook workflow report with the sheet ad account, audience and pixel (no write flags, no token). |
+| 17 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
+| 18 | `survey_reminders` | manual | Add the partial-survey entry trigger on the reminder workflows 02 and 02a so a half-done survey starts the reminder; keep them Draft and off until activation. |
+| 19 | `journey_sweep` | auto | `journey.py sweep`. |
+| 20 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
+| 21 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
+| 22 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
+| 23 | `guest_sample_settings` | auto | Write `PODCAST_GUEST_SAMPLE_FOLDER_ID` and `PODCAST_GUEST_SAMPLE_ACCOUNT` into the box `openclaw.json` `env.vars` from the sheet private recording folder references and read both back. |
+| 24 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -493,7 +512,21 @@ unknown, and the setup stays incomplete.
 Undo: restore the prior capability record file if one existed, or delete it;
 without the record the lost survey check reports unknown.
 
-### 9. department (auto)
+### 9. intake_surveys (auto)
+
+Writes the sheet `intake_surveys` entries (one per show mode in `shows`: survey
+name, survey id and show slug) to `intake-surveys.json` beside the job database
+(mode 600, written through a temp file then renamed) and reads the file back.
+`intake_reconcile.py` reads this record so the lost-survey check
+looks only at this client's own intake surveys and pairs each submission with a
+job of the same show. Without the record the check reports unknown, never zero.
+
+Read-back: `intake-surveys.json` beside the job database holds one entry per
+sheet show mode with its name, survey id and show slug and reads back equal.
+
+Undo: delete `intake-surveys.json` or restore the prior one.
+
+### 10. department (auto)
 
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --client-slug <slug> --prime-session
@@ -503,7 +536,7 @@ The first `--verify` is the resume check: exit 0 means already materialized and
 the install is skipped. The install must exit 0 AND the second `--verify` must
 exit 0.
 
-### 10. hook (auto)
+### 11. hook (auto)
 
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --client-slug <slug>
@@ -513,14 +546,14 @@ Same resume rule: an already-registered route passes the first `--verify` and
 is skipped; otherwise the register must exit 0 AND the second `--verify` must
 exit 0.
 
-### 11. activation_health (auto)
+### 12. activation_health (auto)
 
     python3 58-podcast-production-engine/scripts/guard-activation-health.py --client-slug <slug> --json
 
 Exit 0 means all four layers are present. The JSON goes to the private
 receipts only.
 
-### 12. trial_receipt (manual)
+### 13. trial_receipt (manual)
 
 In the authorized trial (Trevor's own Mac first) confirm all four layers, that
 the running gateway loaded the route, that the `podcast_intake_webhook_url`
@@ -530,7 +563,7 @@ exists. The provisioner can prime a session, send a probe and run a smoke
 check; never run it in this build or on an unapproved target. Never print
 secrets and never restart the gateway by hand.
 
-### 13. models (auto)
+### 14. models (auto)
 
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --check
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <writing> --judge <judge>
@@ -548,7 +581,7 @@ for both tiers.
 Also confirm Drama 3 access, plan and voice capacity for the client's own
 Fish Audio account, using the client's own private storage and credentials.
 
-### 14. survey_fill (manual)
+### 15. survey_fill (manual)
 
 Fill both surveys with the brand images at F13 sizes, the legal name and the
 help phone. Fill workflows 04 and 06 with the approved sender and sign-off.
@@ -561,7 +594,7 @@ sender and sign-off match the sheet; one ready message only; the
 `podcast_delivery_hold` check and the receipt steps are present; 07 and 09 to
 11 are still Draft; F28 and the voice paths are off.
 
-### 15. fb_inspect (auto, read only)
+### 16. fb_inspect (auto, read only)
 
     python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id> --fb-account <ad_account> --fb-audience <audience> --fb-pixel <pixel>
 
@@ -571,7 +604,7 @@ token are passed: this is the read-only report for the explicit location, and
 any `PODCAST_FB_*` variable is removed from its environment. It does not add
 lead triggers.
 
-### 16. facebook_triggers (manual)
+### 17. facebook_triggers (manual)
 
 In the authorized workflow builder select the connected page named in the sheet
 `facebook.page` and the live lead form named in `facebook.lead_form` on 02, 02a
@@ -581,7 +614,7 @@ Remove trigger placeholders only after confirmation. Check the survey trigger
 on 01a. Confirm the required actions before any authorized activation of the
 new copies. Keep old copies in Draft, ads off and traffic held.
 
-### 17. survey_reminders (manual)
+### 18. survey_reminders (manual)
 
 The two lead-did-not-complete reminder workflows, 02-Fb Podcast Lead That DID
 NOT COMPLETE INTERVIEW (workflow 02) and 02a-2nd Fb Podcast Interview (Lead
@@ -603,11 +636,11 @@ survey, both still Draft and inactive, and no message was sent or tested.
 Undo: restore the earlier workflow version from version history on both
 workflows and leave them Draft.
 
-### 18. journey_sweep (auto)
+### 19. journey_sweep (auto)
 
     python3 58-podcast-production-engine/scripts/journey.py sweep
 
-### 19. monitor_run (auto)
+### 20. monitor_run (auto)
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
@@ -617,14 +650,14 @@ not count) and the daily sweep `ok` true. A file that merely exists, a stale
 `last_run` or any failed or skipped task is FAIL with the task names; a failed
 read is never a healthy check.
 
-### 20. rollout_record (auto)
+### 21. rollout_record (auto)
 
     python3 58-podcast-production-engine/scripts/rollout_record.py
 
 Writes `rollout-record.json` beside the job database and keeps a private copy
 in the receipts.
 
-### 21. alarm_enrollment (manual)
+### 22. alarm_enrollment (manual)
 
 Enroll this box in the fleet alarm (F47) and confirm one independent check-in
 returns this box's fresh monitor status. F47 is a separate follow-up build; if
@@ -632,7 +665,7 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 22. guest_sample_settings (auto)
+### 23. guest_sample_settings (auto)
 
 Writes the sheet `private_recording_folder.folder_reference` as
 `PODCAST_GUEST_SAMPLE_FOLDER_ID` and `private_recording_folder.account_reference`
@@ -651,7 +684,7 @@ stays incomplete.
 Undo: restore the prior two entries in the box `openclaw.json` `env.vars`, or
 remove them.
 
-### 23. survey_links (manual, last, after G10)
+### 24. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -798,6 +831,10 @@ After `journey_sweep`, `monitor_run` and `rollout_record`:
 - The box capability record is loaded by Skill 44 and admits `surveys.list` and
   `surveys.submissions.list` for this location only, so the lost-survey check
   runs instead of reporting unknown.
+- `intake-surveys.json` beside the job database names each show's intake survey
+  (name, survey id, show slug) and reads back equal to the sheet, so the
+  lost-survey check watches this client's own surveys and pairs each submission
+  with its own show.
 - The reminder workflows 02 and 02a carry the partial-survey entry trigger for
   the intake survey and stay Draft and inactive until activation.
 - `rollout-record.json` is written beside the job database and a private copy

@@ -59,6 +59,16 @@ def _values(**overrides):
             "expected_channel": "unit-test-channel-01",
             "host_voice_reference": "unit-test-voice-ref",
         }],
+        "intake_surveys": {
+            "personal_podcast_style": {
+                "name": "Unit Personal Intake",
+                "survey_id": "sv-unit-personal",
+            },
+            "interview_style_podcast": {
+                "name": "Unit Interview Intake",
+                "survey_id": "sv-unit-interview",
+            },
+        },
         "products": {
             "duo": {"used": False, "podcast_guest_invite_hook_url": ""},
             "roundtable": {
@@ -761,6 +771,66 @@ class SnapshotDocTests(unittest.TestCase):
         self.assertIn("STEP 0", text)
         self.assertIn("client.location_id", text)
         self.assertIn("only snapshot action", text)
+
+
+class IntakeSurveysSetupTests(_Case):
+    """The sheet's intake surveys are validated and written beside the job database."""
+
+    def test_blank_sheet_carries_both_intake_survey_modes(self):
+        blank = json.loads(
+            (_ENGINE / "config" / "client-setup.blank.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            set(blank["intake_surveys"]),
+            {"personal_podcast_style", "interview_style_podcast"},
+        )
+        for entry in blank["intake_surveys"].values():
+            self.assertEqual(set(entry), {"name", "survey_id"})
+
+    def test_missing_required_survey_name_is_named(self):
+        sheet = self._valid_sheet()
+        sheet["intake_surveys"]["interview_style_podcast"]["name"] = ""
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(sheet)
+        self.assertIn("interview show intake survey name", str(caught.exception))
+
+    def test_missing_required_survey_id_is_named(self):
+        sheet = self._valid_sheet()
+        sheet["intake_surveys"]["interview_style_podcast"]["survey_id"] = ""
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(sheet)
+        self.assertIn("interview show intake survey id", str(caught.exception))
+
+    def test_unused_show_mode_survey_is_not_required(self):
+        sheet = self._valid_sheet()
+        sheet["intake_surveys"]["personal_podcast_style"] = {"name": "", "survey_id": ""}
+        SF.validate_sheet(sheet)
+
+    def test_writes_and_reads_back_the_intake_survey_record(self):
+        state = os.path.join(self.dir, "state")
+        os.makedirs(state)
+        values = _values()
+        with mock.patch.dict(os.environ, {
+            "PODCAST_DB_PATH": os.path.join(state, "podcast-engine.db"),
+        }):
+            status, note = SF._run_intake_surveys({"values": values, "receipts": self.receipts})
+            path = os.path.join(state, "intake-surveys.json")
+            self.assertTrue(os.path.isfile(path))
+            record = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.assertEqual(status, "OK")
+        self.assertIn("read back", note)
+        self.assertEqual(len(record["surveys"]), 1)
+        entry = record["surveys"][0]
+        self.assertEqual(entry["mode"], "interview_style_podcast")
+        self.assertEqual(entry["show_slug"], "UNIT_TEST")
+        self.assertEqual(entry["name"], "Unit Interview Intake")
+        self.assertEqual(entry["survey_id"], "sv-unit-interview")
+
+    def test_step_runs_right_after_survey_reads(self):
+        steps = SF.build_steps(_values())
+        ids = [step["id"] for step in steps]
+        start = ids.index("survey_reads")
+        self.assertEqual(ids[start:start + 2], ["survey_reads", "intake_surveys"])
 
 
 if __name__ == "__main__":

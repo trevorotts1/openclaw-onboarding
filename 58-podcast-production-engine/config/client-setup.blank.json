@@ -20,6 +20,16 @@
       "host_voice_reference": ""
     }
   ],
+  "intake_surveys": {
+    "personal_podcast_style": {
+      "name": "",
+      "survey_id": ""
+    },
+    "interview_style_podcast": {
+      "name": "",
+      "survey_id": ""
+    }
+  },
   "products": {
     "duo": {
       "used": false,

@@ -107,6 +107,8 @@ OPENCLAW_CONFIG_PATHS = ("~/.openclaw/openclaw.json", "/data/.openclaw/openclaw.
 # public adapter; the box capability record must enable them for this tenant.
 SURVEY_READ_OPS = ("surveys.list", "surveys.submissions.list")
 CAPABILITY_RECORD_NAME = "ghl-public-capabilities.json"
+# The client's own intake surveys, read by intake_reconcile.py beside the DB.
+INTAKE_SURVEYS_NAME = "intake-surveys.json"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
@@ -419,6 +421,37 @@ def validate_sheet(sheet):
             "Fix the show modes: two shows must be one personal_podcast_style and "
             "one interview_style_podcast. Nothing changed."
         )
+
+    mode_labels = {
+        MODE_PERSONAL: "personal show",
+        MODE_INTERVIEW: "interview show",
+    }
+    surveys = sheet.get("intake_surveys")
+    if not isinstance(surveys, dict):
+        raise Refused(
+            "Enter the intake_surveys section: copy config/client-setup.blank.json "
+            "again. Nothing changed."
+        )
+    seen_survey_ids, seen_survey_names = set(), set()
+    for show_mode in SHOW_MODES:
+        if show_mode not in seen_modes:
+            continue
+        entry = surveys.get(show_mode)
+        if not isinstance(entry, dict):
+            raise Refused(
+                "Enter the intake_surveys.%s object: copy config/client-setup.blank.json "
+                "again. Nothing changed." % show_mode
+            )
+        label = mode_labels[show_mode]
+        survey_name = _need_text(entry, "name", "%s intake survey name" % label)
+        survey_id = _need_text(entry, "survey_id", "%s intake survey id" % label)
+        if survey_id in seen_survey_ids or survey_name.lower() in seen_survey_names:
+            raise Refused(
+                "Fix the intake survey values: two shows cannot share one intake survey. "
+                "Nothing changed."
+            )
+        seen_survey_ids.add(survey_id)
+        seen_survey_names.add(survey_name.lower())
 
     products = sheet.get("products")
     if not isinstance(products, dict):
@@ -1738,6 +1771,59 @@ def _run_survey_reads(ctx):
     return "OK", "both survey reads verified and the capability record was written and loaded back"
 
 
+def _intake_surveys_path():
+    return os.path.join(_state_dir(), INTAKE_SURVEYS_NAME)
+
+
+def _intake_surveys_record(values):
+    """The client's intake surveys per show mode, from the sheet."""
+    configured = values.get("intake_surveys") or {}
+    entries = []
+    for show in values.get("shows") or []:
+        if not isinstance(show, dict):
+            continue
+        mode = str(show.get("mode") or "").strip()
+        entry = configured.get(mode) if isinstance(configured, dict) else None
+        if not mode or not isinstance(entry, dict):
+            continue
+        entries.append({
+            "mode": mode,
+            "show_slug": str(show.get("slug") or "").strip(),
+            "name": str(entry.get("name") or "").strip(),
+            "survey_id": str(entry.get("survey_id") or "").strip(),
+        })
+    return {
+        "record_version": 1,
+        "recorded_at": _now_iso(),
+        "surveys": entries,
+    }
+
+
+def _run_intake_surveys(ctx):
+    """Write and read back the intake survey record the lost-survey check reads."""
+    record = _intake_surveys_record(ctx["values"])
+    if not record["surveys"]:
+        return "FAIL", "the sheet names no intake survey for any show"
+    path = _intake_surveys_path()
+    text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    try:
+        _atomic_private_write(path, text)
+    except OSError as exc:
+        return "FAIL", "intake-surveys.json could not be written (%s)" % type(exc).__name__
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            back = json.load(fh)
+    except (OSError, ValueError):
+        return "FAIL", "intake-surveys.json could not be read back"
+    if back != json.loads(text):
+        return "FAIL", "intake-surveys.json did not read back equal to the sheet intake surveys"
+    return (
+        "OK",
+        "wrote and read back %d intake survey(s) in intake-surveys.json beside the job database"
+        % len(record["surveys"]),
+    )
+
+
 # --check prints one line per tier: "content: SET (<provider>/<model>)".
 _MODEL_SET_LINE = re.compile(r"^(content|qc_judge): SET \((.+)\)$")
 # The shipped registry names the Ollama lane "ollama-cloud" while the sheet
@@ -2152,6 +2238,27 @@ def build_steps(values):
                 "without the record the lost survey check reports unknown."
             ),
             "run": _run_survey_reads,
+        },
+        {
+            "id": "intake_surveys",
+            "kind": "auto",
+            "title": "Record the client's intake surveys for the lost-survey check",
+            "does": (
+                "Write the sheet intake survey name and survey id for each show the client "
+                "uses to intake-surveys.json beside the job database, one entry per show "
+                "mode with its show slug, then read the file back. intake_reconcile.py "
+                "reads this record to know which surveys are this client's intakes and "
+                "which show each submission belongs to."
+            ),
+            "readback": (
+                "intake-surveys.json beside the job database holds one entry per sheet show "
+                "mode with its survey name, survey id and show slug and reads back equal."
+            ),
+            "undo": (
+                "Delete intake-surveys.json or restore the prior one; without it the lost "
+                "survey check reports unknown."
+            ),
+            "run": _run_intake_surveys,
         },
         {
             "id": "department",

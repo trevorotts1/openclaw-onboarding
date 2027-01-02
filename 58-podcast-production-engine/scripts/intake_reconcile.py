@@ -2,14 +2,16 @@
 """intake_reconcile.py: compare finished podcast surveys with episode jobs.
 
 Read-only Convert and Flow check. It lists submitted surveys for the client's
-location in the last --days days, keeps only surveys whose names start with
-"ZHC Podcast Intake" and are not marked as a backup, leaves out partial
-submissions, and matches each one to a job. When the check cannot finish it
-reports checked false and status unknown, carries last_success and
-last_confirmed_missing_count forward from the last result file, and writes no
-zero count. The tenant capability record is read from
-GHL_PUBLIC_CAPABILITIES_FILE when set, else the box record the client setup
-kit writes beside the job database.
+location in the last --days days, keeps only the intake surveys the client
+setup recorded in intake-surveys.json beside the job database (by survey id,
+else by name) and knows which show each one belongs to, leaves out partial
+submissions, and matches each one to a job of that same show. A submission is
+never paired with a job another submission in the window could also claim.
+When the check cannot finish it reports checked false and status unknown,
+carries last_success and last_confirmed_missing_count forward from the last
+result file, and writes no zero count. The tenant capability record is read
+from GHL_PUBLIC_CAPABILITIES_FILE when set, else the box record the client
+setup kit writes beside the job database.
 
 Run by the smoke test and the monitor with --json. It refuses to run as root.
 No token, location id or client name is printed.
@@ -39,6 +41,7 @@ SURVEY_LIST_KEYS = ("surveys",)
 RESULT_NAME = "intake-reconcile.json"
 CASES_NAME = "intake-open-cases.json"
 CAPABILITY_RECORD_NAME = "ghl-public-capabilities.json"
+SURVEYS_RECORD_NAME = "intake-surveys.json"
 DEFAULT_DAYS = 3
 DEFAULT_STALE_MINUTES = 1560
 MAX_RUNTIME_SECONDS = 90.0
@@ -256,6 +259,42 @@ def _capability_record_path():
     return box if os.path.isfile(box) else None
 
 
+def _intake_surveys_path():
+    """The client setup kit's intake survey record beside the job database."""
+    return os.path.join(os.path.dirname(os.path.abspath(_db_path())), SURVEYS_RECORD_NAME)
+
+
+def _load_intake_surveys(path):
+    """The client's intake surveys named in setup as a list of entries, or
+    (None, why) when the record is absent or unreadable."""
+    if not os.path.isfile(path):
+        return None, "client setup has not recorded the intake surveys"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return None, "intake survey record unreadable"
+    rows = data.get("surveys") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return None, "intake survey record holds no surveys"
+    entries = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return None, "intake survey record is malformed"
+        mode = _text(row.get("mode"))
+        name = _text(row.get("name"))
+        survey_id = _text(row.get("survey_id"))
+        if not mode or not name or not survey_id:
+            return None, "intake survey record is malformed"
+        entries.append({
+            "mode": mode,
+            "show_slug": _text(row.get("show_slug")),
+            "name": name,
+            "survey_id": survey_id,
+        })
+    return entries, ""
+
+
 def _jobindex_dir():
     env = os.environ.get("PODCAST_JOBINDEX_DIR", "").strip()
     if env:
@@ -293,7 +332,7 @@ def _read_db(db_path):
         wanted = [
             c for c in (
                 "job_id", "contact_id", "created_at", "location_id",
-                "invitation_id", "submission_fingerprint",
+                "invitation_id", "submission_fingerprint", "mode", "show_name",
             ) if c in cols
         ]
         rows = conn.execute("SELECT %s FROM podcast_jobs" % ", ".join(wanted)).fetchall()
@@ -318,6 +357,8 @@ def _read_db(db_path):
             "location_id": _text(item.get("location_id")),
             "invitation_id": _text(item.get("invitation_id")),
             "submission_fingerprint": _text(item.get("submission_fingerprint")),
+            "mode": _text(item.get("mode")),
+            "show_name": _text(item.get("show_name")),
         })
     return jobs, ""
 
@@ -787,7 +828,23 @@ def _survey_map(rows):
     return mapping
 
 
-def _select_submissions(ctx, rows, window_start, now, now_s):
+def _setup_survey_for(surveys, survey_id, name):
+    """The client setup entry for a submission, by survey id first then name."""
+    if surveys is None:
+        return None
+    if survey_id:
+        for entry in surveys:
+            if entry["survey_id"] == survey_id:
+                return entry
+    if name:
+        lowered = name.strip().lower()
+        for entry in surveys:
+            if entry["name"].strip().lower() == lowered:
+                return entry
+    return None
+
+
+def _select_submissions(ctx, rows, window_start, now, now_s, surveys=None):
     prepared = []
     needs_map = False
     for row in rows:
@@ -795,13 +852,14 @@ def _select_submissions(ctx, rows, window_start, now, now_s):
         if state is True:
             continue
         direct_name = _row_survey_name(row)
+        survey_id = _row_survey_id(row)
         if not direct_name:
-            survey_id = _row_survey_id(row)
-            if not survey_id:
-                if state is None:
-                    return None, "survey name and status unreadable"
-                return None, "survey name unreadable"
-            needs_map = True
+            if not (surveys is not None and _setup_survey_for(surveys, survey_id, "")):
+                if not survey_id:
+                    if state is None:
+                        return None, "survey name and status unreadable"
+                    return None, "survey name unreadable"
+                needs_map = True
         prepared.append((row, state))
     survey_map = {}
     if needs_map:
@@ -813,12 +871,22 @@ def _select_submissions(ctx, rows, window_start, now, now_s):
     for row, state in prepared:
         survey_id = _row_survey_id(row)
         name = survey_map.get(survey_id) if survey_id and survey_id in survey_map else _row_survey_name(row)
-        if not name:
-            return None, "survey name unreadable"
-        if not name.strip().startswith(SURVEY_PREFIX):
-            continue
-        if _backup_survey_name(name):
-            continue
+        if surveys is not None:
+            entry = _setup_survey_for(surveys, survey_id, name)
+            if entry is None:
+                continue
+            if not name:
+                name = entry["name"]
+            mode = entry["mode"]
+        else:
+            # Legacy selection when no setup survey record was supplied.
+            if not name:
+                return None, "survey name unreadable"
+            if not name.strip().startswith(SURVEY_PREFIX):
+                continue
+            if _backup_survey_name(name):
+                continue
+            mode = ""
         submitted = _row_submitted_time(row)
         if submitted is None:
             return None, "submission timestamp unreadable"
@@ -852,6 +920,7 @@ def _select_submissions(ctx, rows, window_start, now, now_s):
             "survey_name": name.strip(),
             "submission_id": submission_id,
             "invitation_id": invitation_id,
+            "mode": mode,
             "time": submitted,
             "refs": refs,
         })
@@ -871,6 +940,31 @@ def _prepare_jobs(jobs):
         job["_jid"] = _job_identity(job)
         job["_refs"] = set(job.get("_refs") or ())
     return jobs
+
+
+def _mode_compatible(sub, job):
+    """A submission pairs only with a job of its own show when both name one."""
+    sub_mode = sub.get("mode") or ""
+    job_mode = job.get("mode") or ""
+    return not sub_mode or not job_mode or sub_mode == job_mode
+
+
+def _window_candidates(sub, by_contact, used):
+    """Jobs of the same contact in the -1h/+24h window that belong to this show."""
+    found = []
+    if not sub.get("contact_id"):
+        return found
+    low = sub["time"] - ONE_HOUR
+    high = sub["time"] + HOURS_24
+    for job in by_contact.get(sub["contact_id"], ()):
+        if job["_idx"] in used:
+            continue
+        if not (low <= job["created_at"] <= high):
+            continue
+        if not _mode_compatible(sub, job):
+            continue
+        found.append(job)
+    return found
 
 
 def _match_subs(subs, jobs, exclude=None):
@@ -898,6 +992,7 @@ def _match_subs(subs, jobs, exclude=None):
     matched = []
     forced = set()
     order = sorted(range(len(subs)), key=lambda i: (subs[i]["time"], subs[i]["key"]))
+    # First choice: an exact invitation or submission reference match.
     for index in order:
         sub = subs[index]
         exact = []
@@ -908,26 +1003,34 @@ def _match_subs(subs, jobs, exclude=None):
         if len(exact) == 1:
             used.add(exact[0]["_idx"])
             matched.append((index, exact[0]))
-            continue
-        if len(exact) > 1:
+        elif len(exact) > 1:
             forced.add(index)
-            continue
-        window = []
-        if sub.get("contact_id"):
-            low = sub["time"] - ONE_HOUR
-            high = sub["time"] + HOURS_24
-            for job in by_contact.get(sub["contact_id"], ()):
-                if job["_idx"] in used:
-                    continue
-                if low <= job["created_at"] <= high:
-                    window.append(job)
-        if window:
-            window.sort(key=lambda j: (
-                abs((j["created_at"] - sub["time"]).total_seconds()),
-                j["created_at"], j["_jid"],
-            ))
-            used.add(window[0]["_idx"])
-            matched.append((index, window[0]))
+    # Second choice: same contact, same show, within the window. Only a pair
+    # that is each other's single candidate is matched, so one submission never
+    # uses up the job another submission could also claim; anything competitive
+    # stays ambiguous for a person to review.
+    pending = [i for i in order if i not in forced and i not in {m[0] for m in matched}]
+    while pending:
+        candidates = {}
+        for index in pending:
+            found = _window_candidates(subs[index], by_contact, used)
+            if found:
+                candidates[index] = found
+        claimed = {}
+        for index, found in candidates.items():
+            for job in found:
+                claimed.setdefault(job["_idx"], []).append(index)
+        unique = [
+            (index, found[0])
+            for index, found in candidates.items()
+            if len(found) == 1 and len(claimed.get(found[0]["_idx"], ())) == 1
+        ]
+        if not unique:
+            break
+        for index, job in unique:
+            used.add(job["_idx"])
+            matched.append((index, job))
+            pending.remove(index)
     matched_index = set(index for index, _job in matched)
     missing = []
     ambiguous = []
@@ -942,13 +1045,8 @@ def _match_subs(subs, jobs, exclude=None):
             if ref_index.get(ref):
                 had_candidate = True
                 break
-        if not had_candidate and sub.get("contact_id"):
-            low = sub["time"] - ONE_HOUR
-            high = sub["time"] + HOURS_24
-            for job in by_contact.get(sub["contact_id"], ()):
-                if low <= job["created_at"] <= high:
-                    had_candidate = True
-                    break
+        if not had_candidate and _window_candidates(sub, by_contact, set()):
+            had_candidate = True
         if had_candidate:
             ambiguous.append(sub)
         else:
@@ -973,6 +1071,7 @@ def _make_case(sub, kind, now_s, prior_first_seen, observed_ids):
         "contact_id": sub.get("contact_id") or None,
         "survey_id": sub.get("survey_id") or None,
         "survey_name": sub.get("survey_name") or None,
+        "mode": sub.get("mode") or None,
         "submission_id": sub.get("submission_id") or None,
         "invitation_id": sub.get("invitation_id") or None,
         "submitted_at": _fmt(sub["time"]) if sub.get("time") else None,
@@ -1018,6 +1117,7 @@ def _old_case_sub(case):
         "contact_id": contact_id,
         "survey_id": _text(case.get("survey_id")),
         "survey_name": _text(case.get("survey_name")),
+        "mode": _text(case.get("mode")),
         "submission_id": _text(case.get("submission_id")),
         "invitation_id": _text(case.get("invitation_id")),
         "time": submitted,
@@ -1167,17 +1267,22 @@ def _run(args, db_path, now, now_s, prior, cases_path, deadline):
     location, why = _choose_location(env_location, db_locations)
     if location is None:
         return _unknown_result(args, now_s, prior, why), None
-    ctx, why = _make_ctx(location, deadline)
-    if ctx is None:
-        return _unknown_result(args, now_s, prior, why), None
     prior_raw_cases, why = _load_cases(cases_path)
     if prior_raw_cases is None:
+        return _unknown_result(args, now_s, prior, why), None
+    surveys, why = _load_intake_surveys(_intake_surveys_path())
+    if surveys is None:
+        return _unknown_result(args, now_s, prior, why), None
+    ctx, why = _make_ctx(location, deadline)
+    if ctx is None:
         return _unknown_result(args, now_s, prior, why), None
     sub_rows, why = _fetch_rows(ctx, SUBMISSIONS_OP, SUBMISSION_LIST_KEYS)
     if sub_rows is None:
         return _unknown_result(args, now_s, prior, why), None
     window_start = now - dt.timedelta(days=args.days)
-    submissions, why = _select_submissions(ctx, sub_rows, window_start, now, now_s)
+    submissions, why = _select_submissions(
+        ctx, sub_rows, window_start, now, now_s, surveys=surveys
+    )
     if submissions is None:
         return _unknown_result(args, now_s, prior, why), None
     _prepare_jobs(jobs)
