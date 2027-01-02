@@ -5,10 +5,11 @@
 # Stdlib unittest only. No network, no live DB: throwaway file DBs with the
 # real shipped schema, driven through the real CLI.
 #
-# A replaced invitation keeps the old row's reminder count and last reminder
-# time so a replace never restarts the 24/48h reminder schedule. A guest's own
-# resend inside the minimum gap (no reminder counted yet) starts its send time
-# fresh so guest_invite can send the link the guest just asked for.
+# A replaced invitation ALWAYS keeps the old row's reminder count and last
+# reminder time, however many reminders were counted and however recent the
+# last send was, so a replace never restarts the reminder schedule or the
+# minimum send gap. guest_invite runs the send-gap check before the replace,
+# never on the fresh row.
 #
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_podcast_state_invitation_replace_reminders.py
 # =============================================================================
@@ -115,7 +116,7 @@ class InvitationReplaceRemindersTests(unittest.TestCase):
         self.assertEqual(new_row["reminder_count"], 1)
         self.assertEqual(new_row["last_sent_at"], recent)
 
-    def test_guest_resend_inside_the_gap_starts_a_fresh_send_time(self):
+    def test_replace_keeps_a_recent_last_sent_at_with_no_reminder_counted(self):
         recent = self._stamp(1)
         r = self._ps("invitation", "set", "--invitation-id", self.inv_id,
                      "--last-sent-at", recent)
@@ -124,7 +125,7 @@ class InvitationReplaceRemindersTests(unittest.TestCase):
         self.assertEqual(rep.returncode, 0, rep.stderr)
         new_row = self._row(json.loads(rep.stdout)["invitation_id"])
         self.assertEqual(new_row["reminder_count"], 0)
-        self.assertIsNone(new_row["last_sent_at"])
+        self.assertEqual(new_row["last_sent_at"], recent)
 
 
 if __name__ == "__main__":

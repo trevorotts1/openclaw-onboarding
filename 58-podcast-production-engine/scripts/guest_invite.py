@@ -399,22 +399,27 @@ def _guest_resend_too_soon(conn, invitation):
                 % (elapsed, GUEST_RESEND_MIN_GAP_MINUTES))
     return ""
 
-def _pre_send_refusal(client, invitation, guest_requested=False, conn=None):
+def _pre_send_refusal(client, invitation, guest_requested=False, conn=None,
+                      check_time=True):
     """The three checks from the card. Returns a reason, or empty when all pass.
 
     guest_requested is the guest tapping Send it again: the 20 hour reminder
     gap does not hold that one resend back, and the 5 minute guest-requested
-    limit takes its place."""
+    limit takes its place. check_time is False only for the send after a
+    replace: the time check ran on the invitation being replaced, and the
+    fresh row carries that last_sent_at, so checking it again would refuse
+    every resend the pre-replace check just allowed."""
     if _clean(invitation.get("state")).lower() == "finished":
         return "the invitation is finished"
-    if guest_requested:
-        soon = _guest_resend_too_soon(conn, invitation)
-        if soon:
-            return soon
-    else:
-        gap = _sent_too_soon(invitation)
-        if gap:
-            return gap
+    if check_time:
+        if guest_requested:
+            soon = _guest_resend_too_soon(conn, invitation)
+            if soon:
+                return soon
+        else:
+            gap = _sent_too_soon(invitation)
+            if gap:
+                return gap
     opted = _contact_opted_out(client, _clean(invitation.get("contact_id")))
     if opted:
         return opted
@@ -472,11 +477,11 @@ def _post_invitation(hook_url, body, custom_value):
     if status < 200 or status >= 300:
         raise InviteError("Convert and Flow invite webhook returned HTTP %s" % status)
 
-def _deliver(action, client, invitation, job, token, base, hook_url):
+def _deliver(action, client, invitation, job, token, base, hook_url, check_time=True):
     """Run the three checks, build the link, post to the webhook, record the send."""
     invitation_id = _clean(invitation.get("invitation_id"))
     contact_id = _clean(invitation.get("contact_id"))
-    refusal = _pre_send_refusal(client, invitation)
+    refusal = _pre_send_refusal(client, invitation, check_time=check_time)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": contact_id, "reason": refusal + "; nothing was sent"})
@@ -546,7 +551,8 @@ def _requeue_and_deliver(action, invitation_id, guest_requested=False):
         fresh = _invitation_row(conn, new_id)
     finally:
         conn.close()
-    return _deliver(action, client, fresh, job, token, base, hook_url)
+    # The time check already ran on the old invitation before it was replaced.
+    return _deliver(action, client, fresh, job, token, base, hook_url, check_time=False)
 
 def cmd_resend(args):
     return _requeue_and_deliver("resend", args.invitation_id,
