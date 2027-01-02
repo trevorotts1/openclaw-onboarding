@@ -36,9 +36,9 @@
 #   payload bytes>". The handler hashes the raw bytes with HMAC-SHA256 and
 #   compares using hmac.compare_digest. Missing or invalid signatures are
 #   rejected (FAIL CLOSED): no flow is created, and the rejection is logged.
-#   When the secret is NOT configured, the handler logs a one-line warning and
-#   proceeds without verification (backward compatibility for existing unsigned
-#   senders).
+#   When the secret is NOT configured, an unsigned direct call is refused (FAIL
+#   CLOSED): no flow is created. Only the gateway-authenticated --trusted-gateway
+#   handoff, accepted for a registered route, runs without the HMAC header.
 #
 # Silence discipline: this layer emits ZERO client-facing messages. Operator
 # alerts (needs_input, tenant mismatch, 409 exhaustion, ledger corruption) are
@@ -61,7 +61,7 @@ Inbound webhook signature verification (HMAC-SHA256):
 - Expected header: X-Podcast-Intake-Signature, format ``sha256=<hex digest>``
 - The raw payload bytes are hashed BEFORE any parsing.
 - Secret configured -> FAIL CLOSED (missing/invalid signature rejected).
-- Secret NOT configured -> warning logged, proceed (backward compat).
+- Secret NOT configured -> FAIL CLOSED (unsigned direct call refused).
 - Uses hmac.compare_digest for timing-attack resistance.
 """
 
@@ -815,13 +815,13 @@ def main(argv=None):
         if args.mode != "trigger-flow" or not os.environ.get(ENV_ROUTE, "").startswith("podcast-intake-"):
             print("REJECT: trusted gateway handoff is only valid for a registered trigger-flow route", file=sys.stderr)
             return EXIT_HANDLER_ERROR
-    elif secret is not None:
-        if not _verify_signature(raw_bytes, sig_header, secret):
-            print("REJECT: inbound signature missing or invalid", file=sys.stderr)
-            return EXIT_HANDLER_ERROR
-    else:
-        print("WARNING: no PODCAST_INTAKE_INBOUND_SECRET configured; proceeding without "
-              "inbound signature verification", file=sys.stderr)
+    elif secret is None:
+        print("REJECT: no PODCAST_INTAKE_INBOUND_SECRET configured; refusing an unsigned intake",
+              file=sys.stderr)
+        return EXIT_HANDLER_ERROR
+    elif not _verify_signature(raw_bytes, sig_header, secret):
+        print("REJECT: inbound signature missing or invalid", file=sys.stderr)
+        return EXIT_HANDLER_ERROR
 
     try:
         body = json.loads(raw_bytes)
@@ -968,6 +968,16 @@ def self_test():
     # 10) PAYLOAD-SIZE LIMIT: a multi-megabyte payload is rejected BEFORE signature
     # verification or parsing (Section R-33). Override the env to a low limit and
     # verify that raw bytes exceeding it are rejected with EXIT_HANDLER_ERROR.
+    # A signing secret is set so the signed at-limit call reaches the size gate
+    # with a valid HMAC; an unsigned call without a secret is refused.
+    self_test_secret = "intake-handler-self-test-secret"
+    os.environ[ENV_INBOUND_SECRET] = self_test_secret
+
+    def _signature_args(payload_file):
+        raw = Path(payload_file).read_bytes()
+        digest = hmac.HMAC(self_test_secret.encode("utf-8"), raw, "sha256").hexdigest()
+        return ["--signature", SIGNATURE_PREFIX + digest]
+
     small_limit = 200
     os.environ[ENV_MAX_PAYLOAD_BYTES] = str(small_limit)
     tmp_payload_file = tmp + "/oversize_payload.json"
@@ -976,7 +986,7 @@ def self_test():
                    "locationId": loc, "q1": "x" * (small_limit + 50)}}, fh)
     # Simulate the main() payload-size check path by calling main with test args.
     exit_code = main(["handle", "--payload", tmp_payload_file,
-                      "--base", tmp, "--mode", "no-flow"])
+                      "--base", tmp, "--mode", "no-flow"] + _signature_args(tmp_payload_file))
     check("oversize payload rejected before signature verification",
           exit_code == EXIT_HANDLER_ERROR)
     # A payload AT the limit should pass; use main() with env vars so the
@@ -989,8 +999,13 @@ def self_test():
     actual_size = Path(tmp_payload_file).stat().st_size
     os.environ[ENV_MAX_PAYLOAD_BYTES] = str(actual_size)
     exit_code_at = main(["handle", "--payload", tmp_payload_file,
-                          "--base", tmp, "--mode", "no-flow"])
+                          "--base", tmp, "--mode", "no-flow"] + _signature_args(tmp_payload_file))
     check("payload at limit accepted", exit_code_at == EXIT_OK)
+    # With the secret gone an unsigned direct call is refused, never accepted.
+    del os.environ[ENV_INBOUND_SECRET]
+    exit_unsigned = main(["handle", "--payload", tmp_payload_file,
+                          "--base", tmp, "--mode", "no-flow"])
+    check("unsigned intake refused when no secret is set", exit_unsigned == EXIT_HANDLER_ERROR)
     # Restore the env so later tests are not affected.
     del os.environ[ENV_MAX_PAYLOAD_BYTES]
 
