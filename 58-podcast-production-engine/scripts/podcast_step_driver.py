@@ -1903,16 +1903,24 @@ def _latest_qc_verdict(ps, db_path: str, job_id: str):
 
 
 def _qc_verdict_passed(verdict) -> bool:
-    return (isinstance(verdict, dict) and verdict.get("pass") is True
-            and verdict.get("mechanical_pass") is True
-            and verdict.get("judge_pass") is True
-            and not verdict.get("tier1_failures")
-            and not verdict.get("rubric_failures")
-            and not verdict.get("fabrication_failed")
-            and all(isinstance(verdict.get("rubric"), dict)
-                    and verdict["rubric"].get(key) is not None
-                    and float(verdict["rubric"][key]) >= _QC_PASS_MIN_SCORE
-                    for key in _QC_RUBRIC_DIMENSIONS))
+    if (not isinstance(verdict, dict) or verdict.get("pass") is not True
+            or verdict.get("mechanical_pass") is not True
+            or verdict.get("judge_pass") is not True
+            or verdict.get("tier1_failures")
+            or verdict.get("rubric_failures")
+            or verdict.get("fabrication_failed")):
+        return False
+    rubric = verdict.get("rubric")
+    if not isinstance(rubric, dict):
+        return False
+    for key in _QC_RUBRIC_DIMENSIONS:
+        value = rubric.get(key)
+        try:
+            if value is None or float(value) < _QC_PASS_MIN_SCORE:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
 
 
 def _qc_blocked_note(verdict) -> str:
