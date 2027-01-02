@@ -70,4 +70,63 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(different.stored_permalink_url, '');
   assert.ok(N['Respond  --  Idempotency In Flight'].parameters.responseBody.includes('idempotency_refusal_reason'));
 }
+// Readback failure is an UNKNOWN outcome: never auto-proceed, and the recorded
+// episode id is looked up before any create could happen.
+{
+  const [w, N] = load('podbean-publish.workflow.json');
+  const verdictJson = (row, proposed) => new Function('$', '$input', 'Date', N['Idempotency  --  Determine Verdict'].parameters.jsCode)(
+    () => ({ first: () => ({ json: { body: { idempotency_key: 'k1', podcast_id: proposed, source: 's' } } }) }),
+    { all: () => row ? [{ json: row }] : [] }, Date)[0].json;
+  const unknownReason = JSON.stringify({ reason: 'publish_readback_failed', episode_id: 'E1', episode_number: 3, rolled_back: false });
+  const u = verdictJson({ idempotency_key: 'k1', status: 'unknown', channel_id: 'chan-a', reason: unknownReason }, 'chan-a');
+  assert.strictEqual(u.idempotency_verdict, 'unknown_lookup');
+  assert.strictEqual(u.idempotency_is_unknown, true);
+  assert.strictEqual(u.idempotency_is_in_flight, false);
+  assert.strictEqual(u.idempotency_is_replay, false);
+  assert.strictEqual(u.unknown_episode_id, 'E1');
+  assert.strictEqual(u.idempotency_refusal_reason, 'publish_outcome_unknown');
+  const uOther = verdictJson({ idempotency_key: 'k1', status: 'unknown', channel_id: 'chan-a', reason: unknownReason }, 'chan-b');
+  assert.strictEqual(uOther.idempotency_verdict, 'channel_mismatch');
+  assert.strictEqual(uOther.idempotency_is_unknown, false);
+  const uNoId = verdictJson({ idempotency_key: 'k1', status: 'unknown', reason: '{"reason":"publish_readback_failed"}' }, 'chan-a');
+  assert.strictEqual(uNoId.idempotency_verdict, 'in_flight');
+  assert.strictEqual(uNoId.idempotency_is_unknown, false);
+  assert.strictEqual(uNoId.idempotency_refusal_reason, 'publish_outcome_unknown');
+  const legacy = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: JSON.stringify({ readback_failed: true, episode: { id: 'E2' } }) }, 'chan-a');
+  assert.strictEqual(legacy.idempotency_verdict, 'unknown_lookup');
+  assert.strictEqual(legacy.unknown_episode_id, 'E2');
+  assert.strictEqual(verdictJson({ idempotency_key: 'k1', status: 'failed', reason: '{"error":"create rejected"}' }, 'chan-a').idempotency_verdict, 'proceed');
+  // Reconcile verdict after the recorded-episode lookup.
+  const rvCode = N['Reconcile Unknown Episode  --  Verdict'].parameters.jsCode;
+  const reconcile = (item) => new Function('$', '$input', rvCode)(
+    () => ({ first: () => ({ json: { idempotency_key: 'k1', raw_channel_id: 'chan-a', raw_source: 'skill58-step15', stored_channel_id: 'chan-a', unknown_episode_id: 'E1', stored_episode_number: 3 } }) }),
+    { first: () => ({ json: item }), all: () => [{ json: item }] })[0].json;
+  const live = reconcile({ statusCode: 200, body: { episode: { id: 'E1', status: 'publish', permalink_url: 'https://x.example/e/1' } } });
+  assert.strictEqual(live.reconcile_outcome, 'recovered');
+  assert.strictEqual(live.reconcile_recovered, true);
+  assert.strictEqual(live.reconcile_permalink_url, 'https://x.example/e/1');
+  assert.strictEqual(live.reconcile_absent, false);
+  assert.strictEqual(reconcile({ statusCode: 200, body: { episode: { id: 'E1', status: 'future', permalink_url: 'https://x.example/e/1' } } }).reconcile_recovered, true);
+  const draft = reconcile({ statusCode: 200, body: { episode: { id: 'E1', status: 'draft' } } });
+  assert.strictEqual(draft.reconcile_outcome, 'unknown');
+  assert.strictEqual(draft.reconcile_rolled_back, true);
+  assert.strictEqual(draft.reconcile_recovered, false);
+  const absent = reconcile({ statusCode: 404, body: {} });
+  assert.strictEqual(absent.reconcile_outcome, 'absent');
+  assert.strictEqual(absent.reconcile_absent, true);
+  assert.strictEqual(reconcile({ statusCode: 500, body: {} }).reconcile_absent, false);
+  assert.strictEqual(reconcile({ statusCode: 200, body: {} }).reconcile_outcome, 'unknown');
+  // Graph: unknown outcome routes to lookup, absent (404 only) re-enters create.
+  const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
+  assert.deepStrictEqual(tg('IF  --  Idempotency In Flight', 1), ['IF  --  Idempotency Outcome Unknown']);
+  assert.deepStrictEqual(tg('IF  --  Idempotency Outcome Unknown', 0), ['Podbean OAuth  --  Reconcile Unknown Episode']);
+  assert.deepStrictEqual(tg('IF  --  Idempotency Outcome Unknown', 1), ['Idempotency  --  Upsert Row Received']);
+  assert.deepStrictEqual(tg('Podbean  --  Look Up Unknown Episode'), ['Reconcile Unknown Episode  --  Verdict']);
+  assert.deepStrictEqual(tg('IF  --  Unknown Episode Recovered', 0), ['Respond  --  Unknown Episode Recovered']);
+  assert.deepStrictEqual(tg('IF  --  Unknown Episode Recovered', 1), ['IF  --  Unknown Episode Confirmed Absent']);
+  assert.deepStrictEqual(tg('IF  --  Unknown Episode Confirmed Absent', 0), ['Idempotency  --  Upsert Row Received']);
+  assert.deepStrictEqual(tg('IF  --  Unknown Episode Confirmed Absent', 1), ['Respond  --  Publish Outcome Unknown']);
+  assert.strictEqual(N['Idempotency  --  Mark Failed (Readback)'].parameters.columns.value.status, 'unknown');
+  assert.ok(N['Respond  --  Publish Readback Failed'].parameters.responseBody.includes("outcome: 'unknown'"));
+}
 console.log('selftest_auditfix14: all checks passed');

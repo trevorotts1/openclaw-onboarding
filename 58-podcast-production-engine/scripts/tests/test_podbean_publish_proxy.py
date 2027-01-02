@@ -593,6 +593,71 @@ class PodbeanPublishProxyTest(unittest.TestCase):
         self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1,
                           "409 is a deterministic verdict; must not be retried")
 
+    def test_proxy_readback_failed_is_unknown_and_never_retried(self):
+        # The episode was created but the read-back failed: report UNKNOWN, do
+        # not send the publish request a second time (a retry could create a
+        # duplicate episode), and say the episode may still be public when the
+        # rollback was not confirmed.
+        self.mock.route("/webhook/podbean-publish", [
+            (500, {"ok": False, "reason": "publish_readback_failed", "outcome": "unknown",
+                   "rolled_back": False, "episode_id": "ep-9", "episode_number": 3,
+                   "detail": "the rollback was NOT confirmed (HTTP 500), so the episode may still be public"}),
+        ])
+        proc = self._run(
+            ["--audio-url", "https://media.example.test/a.mp3",
+             "--image-url", "https://media.example.test/i.jpg",
+             "--job-id", "pd-unknown-outcome"],
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 6, proc.stderr)
+        self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1,
+                         "an unknown readback outcome must never be retried")
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "publish_readback_failed")
+        self.assertEqual(result["episode_id"], "ep-9")
+        self.assertEqual(result["episode_number"], 3)
+        self.assertIs(result["rolled_back"], False)
+        self.assertIs(result["retry"], False)
+        self.assertIn("may still be public", proc.stderr)
+
+    def test_proxy_readback_failed_confirmed_rollback_is_reported_as_rolled_back(self):
+        self.mock.route("/webhook/podbean-publish", [
+            (500, {"ok": False, "reason": "publish_readback_failed", "outcome": "unknown",
+                   "rolled_back": True, "episode_id": "ep-10", "episode_number": 4,
+                   "detail": "the rollback to draft was confirmed (HTTP 200)"}),
+        ])
+        proc = self._run(
+            ["--audio-url", "https://media.example.test/a.mp3",
+             "--image-url", "https://media.example.test/i.jpg",
+             "--job-id", "pd-unknown-rolled-back"],
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 6, proc.stderr)
+        self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1)
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(result["status"], "unknown")
+        self.assertIs(result["rolled_back"], True)
+        self.assertIn("confirmed", proc.stderr)
+
+    def test_proxy_unknown_409_is_reported_as_unknown_not_in_flight(self):
+        self.mock.route("/webhook/podbean-publish", [
+            (409, {"ok": False, "reason": "publish_outcome_unknown", "outcome": "unknown",
+                   "rolled_back": True, "episode_id": "ep-11",
+                   "detail": "the recorded episode exists in status draft (rolled back and off the live feed)"}),
+        ])
+        proc = self._run(
+            ["--audio-url", "https://media.example.test/a.mp3",
+             "--image-url", "https://media.example.test/i.jpg",
+             "--job-id", "pd-unknown-409"],
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 6, proc.stderr)
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "publish_outcome_unknown")
+        self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1)
+
     def test_proxy_guard_409_reports_its_true_reason_not_in_flight(self):
         # A 409 from the complete-roster channel guard carries its own verdict
         # reason; the command line must report that reason, not claim in_flight.

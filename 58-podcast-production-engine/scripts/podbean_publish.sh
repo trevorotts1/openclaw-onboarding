@@ -102,6 +102,10 @@ readonly EXIT_BLOCKED_STANDING=3
 # (terminal: bad credentials, rejected request, usage error) so the engine can
 # re-queue the job instead of treating a Podbean outage as a permanent failure.
 readonly EXIT_TRANSIENT=5
+# A publish that reached Podbean but was never confirmed (readback failed, or
+# the outcome is still unknown) is neither a success nor a transient error: it
+# must never be re-queued or retried blindly, so it gets its own exit code.
+readonly EXIT_UNKNOWN=6
 
 # ------------------------------------------------------------------ logging --
 # stderr is the operator channel. Secret values are never passed here.
@@ -740,6 +744,18 @@ proxy_request() {
     RESP_CODE="${out##*$'\n'}"
     RESP_BODY="${out%$'\n'*}"
     if [ -z "$RESP_CODE" ] || [ "$RESP_CODE" = "000" ] || [ "$RESP_CODE" = "429" ] || [[ "$RESP_CODE" =~ ^5[0-9][0-9]$ ]]; then
+      # A publish that reached Podbean and then failed its read-back is an
+      # UNKNOWN outcome. Never retry it blindly: a second request could create
+      # a duplicate episode. Return the reply for the caller to report.
+      if [ "$RESP_CODE" = "500" ]; then
+        local unknown_reason
+        unknown_reason="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
+        case "$unknown_reason" in
+          publish_readback_failed|publish_outcome_unknown)
+            log "publish-proxy returned HTTP 500 ${unknown_reason}: publish outcome is unknown; not retrying"
+            return 0 ;;
+        esac
+      fi
       if [ "$attempt" -ge 2 ]; then return 0; fi
       log "publish-proxy attempt ${attempt} returned HTTP ${RESP_CODE:-000}; retrying once (same idempotency_key)"
       sleep 1
@@ -811,6 +827,23 @@ emit_result() {
 
 # JSON string escaper for values we place into the emitted result.
 jstr() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "${1:-}"; }
+
+# Report an UNKNOWN publish outcome and stop. The episode may exist on the
+# channel, so nothing is retried here: status is "unknown", retry is false and
+# the distinct exit code tells callers not to re-queue it as transient.
+emit_unknown_outcome() {
+  local reason="$1" rolled="$2" episode_id="$3" episode_number="$4" detail="$5"
+  local rolled_json=false num_json=null
+  [ "$rolled" = "true" ] && rolled_json=true
+  [[ "$episode_number" =~ ^[0-9]+$ ]] && num_json="$episode_number"
+  if [ "$rolled_json" = "true" ]; then
+    log "publish-proxy: publish outcome is UNKNOWN (${reason}): rollback to draft was confirmed; episode ${episode_id:-unknown} is not live; not retrying"
+  else
+    log "publish-proxy: publish outcome is UNKNOWN (${reason}): rollback was NOT confirmed; episode ${episode_id:-unknown} may still be public; not retrying"
+  fi
+  emit_result "{\"status\":\"unknown\",\"idempotent_skip\":false,\"reason\":$(jstr "$reason"),\"outcome\":\"unknown\",\"episode_id\":$(jstr "$episode_id"),\"episode_number\":${num_json},\"rolled_back\":${rolled_json},\"detail\":$(jstr "$detail"),\"retry\":false}"
+  exit "$EXIT_UNKNOWN"
+}
 
 # ------------------------------------------------------- idempotency and test --
 # Ledger-driven skip: the single most important guard for Step 15. A crash and
@@ -1212,8 +1245,17 @@ print(json.dumps(d))
     exit 0
   fi
 
+  PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
+  PROXY_OUTCOME="$(printf '%s' "$RESP_BODY" | proxy_field outcome)"
+  if [ "$PROXY_REASON" = "publish_readback_failed" ] || [ "$PROXY_REASON" = "publish_outcome_unknown" ] || [ "$PROXY_OUTCOME" = "unknown" ]; then
+    emit_unknown_outcome "${PROXY_REASON:-publish_outcome_unknown}" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field rolled_back)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field episode_id)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field episode_number)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field detail)"
+  fi
+
   if [ "$RESP_CODE" = "403" ]; then
-    PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
     if [ "$PROXY_REASON" = "not_in_good_standing" ]; then
       log "publish-proxy refused: not in good standing"
       emit_result "{\"status\":\"blocked\",\"reason\":\"not_in_good_standing\"}"
@@ -1223,7 +1265,6 @@ print(json.dumps(d))
   fi
 
   if [ "$RESP_CODE" = "409" ]; then
-    PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
     if [ "$PROXY_REASON" = "in_flight" ]; then
       die "publish-proxy: another request for this idempotency_key is already in_flight (HTTP 409); retry later with the same --job-id"
     fi

@@ -1004,7 +1004,7 @@
         850
       ],
       "parameters": {
-        "jsCode": "// U8  --  SERVER-SIDE IDEMPOTENCY (spec Section 5 U8 / Section 8). Runs after the\n// entry guard and before every Podbean action. A Data Table read failure is stopped by\n// the lookup node, so it cannot be mistaken for an unseen key. This is fail-closed\n// mitigation only: Data Table lookup plus upsert is not an atomic compare-and-set\n// claim, so concurrent first requests still require a durable claim backend.\n\nconst wh = $('Webhook  --  Receive Podcast Payload').first().json;\nconst body = wh.body || wh;\nconst idempotency_key = (body.idempotency_key || '').toString().trim();\nconst rows = $input.all().map(item => item.json).filter(r => r && r.idempotency_key);\nconst proposed_channel_id = (body.podcast_id || '').toString().trim();\nlet verdict = 'proceed';\nlet refusal_reason = '';\nlet stored_permalink_url = '';\nlet stored_episode_number = '';\nlet stored_channel_id = '';\nif (rows.length > 0) {\n  const row = rows[0];\n  const status = (row.status || '').toString();\n  stored_channel_id = (row.channel_id || '').toString().trim();\n  if (status === 'completed') {\n    // A stored result belongs to the channel it was published to. A replay\n    // request for a different channel is refused, never answered with another\n    // channel's permalink.\n    if (stored_channel_id && proposed_channel_id && stored_channel_id !== proposed_channel_id) {\n      verdict = 'channel_mismatch';\n      refusal_reason = 'channel_mismatch';\n    } else {\n      verdict = 'replay';\n      stored_permalink_url = row.permalink_url || '';\n      stored_episode_number = row.episode_number || '';\n    }\n  } else if (status === 'received' || status === 'in_flight') {\n    // Pre-publish states. The run is bounded by executionTimeout 900 s, so a row untouched for\n    // 60 minutes belongs to a dead run that never reached Podbean create: safe to proceed.\n    // Unparseable timestamps stay in_flight (fail closed).\n    const ageMs = Date.now() - Date.parse(row.updatedAt || row.createdAt || '');\n    verdict = ageMs > 60 * 60 * 1000 ? 'proceed' : 'in_flight';\n    if (verdict === 'in_flight') refusal_reason = 'in_flight';\n  } else if (status === 'publishing') {\n    verdict = 'in_flight'; // Podbean create may have run: operator reconciles, never auto-retry\n    refusal_reason = 'in_flight';\n  }\n}\nreturn [{ json: {\n  idempotency_key,\n  idempotency_verdict: verdict,\n  idempotency_is_replay: verdict === 'replay',\n  idempotency_is_in_flight: verdict === 'in_flight' || verdict === 'channel_mismatch',\n  idempotency_refusal_reason: refusal_reason,\n  stored_channel_id,\n  stored_permalink_url,\n  stored_episode_number,\n  raw_channel_id: proposed_channel_id,\n  raw_source: (body.source || 'unknown').toString()\n} }];"
+        "jsCode": "// U8  --  SERVER-SIDE IDEMPOTENCY (spec Section 5 U8 / Section 8). Runs after the\n// entry guard and before every Podbean action. A Data Table read failure is stopped by\n// the lookup node, so it cannot be mistaken for an unseen key. This is fail-closed\n// mitigation only: Data Table lookup plus upsert is not an atomic compare-and-set\n// claim, so concurrent first requests still require a durable claim backend.\n\nconst wh = $('Webhook  --  Receive Podcast Payload').first().json;\nconst body = wh.body || wh;\nconst idempotency_key = (body.idempotency_key || '').toString().trim();\nconst rows = $input.all().map(item => item.json).filter(r => r && r.idempotency_key);\nconst proposed_channel_id = (body.podcast_id || '').toString().trim();\nlet verdict = 'proceed';\nlet refusal_reason = '';\nlet stored_permalink_url = '';\nlet stored_episode_number = '';\nlet stored_channel_id = '';\nlet unknown_episode_id = '';\nif (rows.length > 0) {\n  const row = rows[0];\n  const status = (row.status || '').toString();\n  stored_channel_id = (row.channel_id || '').toString().trim();\n\n  // A previous publish that reached Podbean but was not confirmed (readback\n  // failed) is an UNKNOWN outcome: never auto-proceed. The recorded episode id\n  // is looked up before anything could create a second episode.\n  const reason_text = (row.reason || '').toString();\n  let stored_reason = null;\n  try { stored_reason = reason_text ? JSON.parse(reason_text) : null; } catch (e) { stored_reason = null; }\n  const legacy_readback_unknown = status === 'failed' &&\n    ((stored_reason && stored_reason.readback_failed === true) || /\"readback_failed\"\\s*:\\s*true/.test(reason_text));\n  const outcome_unknown = status === 'unknown' || legacy_readback_unknown;\n\n  if (status === 'completed' || outcome_unknown) {\n    // A stored result belongs to the channel it was published to. A request\n    // for a different channel is refused: it is never answered with another\n    // channel's permalink and never republished under the same key.\n    if (stored_channel_id && proposed_channel_id && stored_channel_id !== proposed_channel_id) {\n      verdict = 'channel_mismatch';\n      refusal_reason = 'channel_mismatch';\n    } else if (status === 'completed') {\n      verdict = 'replay';\n      stored_permalink_url = row.permalink_url || '';\n      stored_episode_number = row.episode_number || '';\n    } else {\n      if (stored_reason) {\n        unknown_episode_id = (stored_reason.episode_id ||\n          (stored_reason.episode && stored_reason.episode.id) || stored_reason.id || '').toString().trim();\n      }\n      if (unknown_episode_id) {\n        verdict = 'unknown_lookup';\n        refusal_reason = 'publish_outcome_unknown';\n      } else {\n        verdict = 'in_flight';\n        refusal_reason = 'publish_outcome_unknown';\n      }\n    }\n  } else if (status === 'received' || status === 'in_flight') {\n    // Pre-publish states. The run is bounded by executionTimeout 900 s, so a row untouched for\n    // 60 minutes belongs to a dead run that never reached Podbean create: safe to proceed.\n    // Unparseable timestamps stay in_flight (fail closed).\n    const ageMs = Date.now() - Date.parse(row.updatedAt || row.createdAt || '');\n    verdict = ageMs > 60 * 60 * 1000 ? 'proceed' : 'in_flight';\n    if (verdict === 'in_flight') refusal_reason = 'in_flight';\n  } else if (status === 'publishing') {\n    verdict = 'in_flight'; // Podbean create may have run: operator reconciles, never auto-retry\n    refusal_reason = 'in_flight';\n  }\n}\nreturn [{ json: {\n  idempotency_key,\n  idempotency_verdict: verdict,\n  idempotency_is_replay: verdict === 'replay',\n  idempotency_is_in_flight: verdict === 'in_flight' || verdict === 'channel_mismatch',\n  idempotency_is_unknown: verdict === 'unknown_lookup',\n  idempotency_refusal_reason: refusal_reason,\n  unknown_episode_id,\n  stored_channel_id,\n  stored_permalink_url,\n  stored_episode_number,\n  raw_channel_id: proposed_channel_id,\n  raw_source: (body.source || 'unknown').toString()\n} }];"
       }
     },
     {
@@ -1869,7 +1869,7 @@
       ],
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ (() => {\n  const rb = $('Podbean  --  Rollback Unpublish Created Episode').first().json || {};\n  const code = Number(rb.statusCode);\n  const rbBody = rb.body && typeof rb.body === 'object' ? rb.body : {};\n  const rbStatus = String((rbBody.episode && rbBody.episode.status) || rbBody.status || '').toLowerCase();\n  const confirmed = code >= 200 && code < 300 && (rbStatus === '' || rbStatus === 'draft');\n  const note = confirmed\n    ? 'the rollback to draft was confirmed (HTTP ' + code + '), so the episode is off the live feed'\n    : 'the rollback was NOT confirmed (HTTP ' + (isNaN(code) ? 'no response' : code) + '), so the episode may still be public';\n  return { ok: false, reason: 'publish_readback_failed', rolled_back: confirmed, detail: 'The episode was created but the post-publish readback failed its media/description assertions; ' + note + '. ' + JSON.stringify($('Readback Verdict  --  Assert Media + Description').first().json).slice(0, 500) };\n})() }}",
+        "responseBody": "={{ (() => {\n  const rb = $('Podbean  --  Rollback Unpublish Created Episode').first().json || {};\n  const code = Number(rb.statusCode);\n  const rbBody = rb.body && typeof rb.body === 'object' ? rb.body : {};\n  const rbStatus = String((rbBody.episode && rbBody.episode.status) || rbBody.status || '').toLowerCase();\n  const confirmed = code >= 200 && code < 300 && (rbStatus === '' || rbStatus === 'draft');\n  const pub = $('Podbean  --  Publish Episode').first().json || {};\n  const ep = pub.episode || pub;\n  const note = confirmed\n    ? 'the rollback to draft was confirmed (HTTP ' + code + '), so the episode is off the live feed'\n    : 'the rollback was NOT confirmed (HTTP ' + (isNaN(code) ? 'no response' : code) + '), so the episode may still be public';\n  return { ok: false, reason: 'publish_readback_failed', outcome: 'unknown', unknown: true, rolled_back: confirmed, episode_id: ep.id || '', episode_number: $('Set Upload Keys  --  Assemble Publish Payload').first().json.episode_number, detail: 'The episode was created but the post-publish readback failed its media/description assertions; ' + note + '. The publish outcome is unknown; do not retry blindly. ' + JSON.stringify($('Readback Verdict  --  Assert Media + Description').first().json).slice(0, 500) };\n})() }}",
         "options": {
           "responseCode": 500
         }
@@ -1928,13 +1928,15 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "status": "failed",
-            "reason": "={{ JSON.stringify($('Readback Verdict  --  Assert Media + Description').first().json).slice(0, 500) }}"
+            "status": "unknown",
+            "reason": "={{ (() => {\n  const rb = $('Podbean  --  Rollback Unpublish Created Episode').first().json || {};\n  const code = Number(rb.statusCode);\n  const rbBody = rb.body && typeof rb.body === 'object' ? rb.body : {};\n  const rbStatus = String((rbBody.episode && rbBody.episode.status) || rbBody.status || '').toLowerCase();\n  const confirmed = code >= 200 && code < 300 && (rbStatus === '' || rbStatus === 'draft');\n  const pub = $('Podbean  --  Publish Episode').first().json || {};\n  const ep = pub.episode || pub;\n  const rbVerdict = $('Readback Verdict  --  Assert Media + Description').first().json || {};\n  return JSON.stringify({ reason: 'publish_readback_failed', episode_id: ep.id || '', episode_number: $('Set Upload Keys  --  Assemble Publish Payload').first().json.episode_number, rolled_back: confirmed, errors: rbVerdict.readback_errors || [] }).slice(0, 500);\n})() }}",
+            "episode_number": "={{ $('Set Upload Keys  --  Assemble Publish Payload').item.json.episode_number }}"
           }
         },
         "options": {}
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Readback failed after Podbean accepted the create: record the outcome as UNKNOWN (not failed, which would auto-proceed on a retry) with the created episode id and number so the next request for this idempotency_key looks the episode up before anything could create a second episode. Reasons are a small JSON object parsed by Idempotency -- Determine Verdict."
     },
     {
       "id": "6b1f7a52-6a43-4d55-9d3e-2f6c0f0e5a11",
@@ -1973,6 +1975,229 @@
       "onError": "stopWorkflow",
       "alwaysOutputData": true,
       "notes": "FAIL-CLOSED: last write before the Podbean create call. A row left in 'publishing' may have a live episode, so it is never auto-retried; a row left in 'received'/'in_flight' older than 60 minutes is dead (executionTimeout 900 s, box curl max 180 s) and may proceed."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check-idempotency-outcome-unknown",
+              "leftValue": "={{ $json.idempotency_is_unknown }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a14f0001-1111-4111-8111-000000000101",
+      "name": "IF  --  Idempotency Outcome Unknown",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -4060,
+        1120
+      ],
+      "notes": "An earlier publish for this idempotency key reached Podbean but was never confirmed (unknown outcome). Route to the recorded-episode lookup before any create; never proceed blindly."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.podbean.com/v1/oauth/token",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/x-www-form-urlencoded"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "grant_type",
+              "value": "client_credentials"
+            },
+            {
+              "name": "podcast_id",
+              "value": "={{ $json.stored_channel_id || $json.raw_channel_id }}"
+            }
+          ]
+        },
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      },
+      "id": "a14f0002-1111-4111-8111-000000000102",
+      "name": "Podbean OAuth  --  Reconcile Unknown Episode",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -3880,
+        1120
+      ],
+      "notes": "Channel-scoped token only to READ the episode id recorded on the unknown ledger row; this branch never creates or edits an episode.",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "EZApXhsHExXctBrB",
+          "name": "Podbean BlackCEO (client_credentials)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.podbean.com/v1/episodes/' + $('Idempotency  --  Determine Verdict').first().json.unknown_episode_id + '?access_token=' + encodeURIComponent($json.access_token) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "a14f0003-1111-4111-8111-000000000103",
+      "name": "Podbean  --  Look Up Unknown Episode",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -3700,
+        1120
+      ],
+      "notes": "Look for the same job's episode first: GET the episode id recorded on the unknown ledger row. Read only.",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// After an unknown publish outcome, the episode recorded for this job is looked\n// up in Podbean before any create. A live or scheduled episode is recovered (its\n// permalink is returned and nothing new is created). Only an explicit HTTP 404\n// confirms the episode is absent, allowing one fresh publish; any other answer\n// refuses and never creates.\nconst v = $('Idempotency  --  Determine Verdict').first().json;\nconst item = ($input.first() && $input.first().json) ? $input.first().json : {};\nconst code = Number(item.statusCode || 0);\nlet body = item.body;\nif (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }\nif (!body || typeof body !== 'object') body = item;\nconst ep = (body.episode && typeof body.episode === 'object') ? body.episode : (body.id ? body : null);\nconst status = ep ? String(ep.status || '').toLowerCase() : '';\nconst permalink = ep ? String(ep.permalink_url || '').trim() : '';\nconst live = !!ep && (status === 'publish' || status === 'future') && permalink !== '';\nconst absent = code === 404;\nlet outcome = 'unknown';\nlet detail = 'the recorded episode could not be confirmed; no new episode was created';\nif (live) {\n  outcome = 'recovered';\n  detail = 'the same job episode was found in the channel; its link is returned instead of creating another episode';\n} else if (absent) {\n  outcome = 'absent';\n  detail = 'the recorded episode is not in the channel (HTTP 404); one fresh publish is allowed';\n} else if (ep) {\n  detail = (status === 'draft' ? 'the recorded episode exists in status draft (rolled back and off the live feed); it is not republished and no new episode was created' : 'the recorded episode exists in status \"' + (status || 'unknown') + '\" with no live permalink; it is not republished and no new episode was created');\n} else if (code) {\n  detail = 'episode lookup returned HTTP ' + code + '; no new episode was created';\n}\nreturn [{ json: {\n  idempotency_key: v.idempotency_key,\n  raw_channel_id: v.raw_channel_id,\n  raw_source: v.raw_source,\n  stored_channel_id: v.stored_channel_id,\n  unknown_episode_id: v.unknown_episode_id,\n  reconcile_outcome: outcome,\n  reconcile_recovered: outcome === 'recovered',\n  reconcile_absent: outcome === 'absent',\n  reconcile_rolled_back: !!ep && status === 'draft',\n  reconcile_episode_id: ep ? String(ep.id || '') : '',\n  reconcile_episode_status: status,\n  reconcile_permalink_url: live ? permalink : '',\n  reconcile_detail: detail\n} }];"
+      },
+      "id": "a14f0004-1111-4111-8111-000000000104",
+      "name": "Reconcile Unknown Episode  --  Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3500,
+        1120
+      ],
+      "notes": "Recovered (live, with link), absent (HTTP 404 only) or unknown. Also carries the idempotency fields the create path expects."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check-unknown-episode-recovered",
+              "leftValue": "={{ $json.reconcile_recovered }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a14f0005-1111-4111-8111-000000000105",
+      "name": "IF  --  Unknown Episode Recovered",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -3300,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, idempotent_replay: true, recovered: true, permalink_url: $json.reconcile_permalink_url, episode_id: $json.reconcile_episode_id, episode_status: $json.reconcile_episode_status, episode_number: $('Idempotency  --  Determine Verdict').first().json.stored_episode_number } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a14f0006-1111-4111-8111-000000000106",
+      "name": "Respond  --  Unknown Episode Recovered",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -3300,
+        940
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check-unknown-episode-absent",
+              "leftValue": "={{ $json.reconcile_absent }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a14f0007-1111-4111-8111-000000000107",
+      "name": "IF  --  Unknown Episode Confirmed Absent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -3100,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, reason: 'publish_outcome_unknown', outcome: 'unknown', rolled_back: $json.reconcile_rolled_back === true, episode_id: $json.reconcile_episode_id, episode_status: $json.reconcile_episode_status, detail: $json.reconcile_detail } }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "a14f0008-1111-4111-8111-000000000108",
+      "name": "Respond  --  Publish Outcome Unknown",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -2900,
+        1120
+      ]
     }
   ],
   "connections": {
@@ -2364,7 +2589,7 @@
         ],
         [
           {
-            "node": "Idempotency  --  Upsert Row Received",
+            "node": "IF  --  Idempotency Outcome Unknown",
             "type": "main",
             "index": 0
           }
@@ -2586,6 +2811,93 @@
           },
           {
             "node": "Idempotency  --  Mark Failed (Readback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF  --  Idempotency Outcome Unknown": {
+      "main": [
+        [
+          {
+            "node": "Podbean OAuth  --  Reconcile Unknown Episode",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Idempotency  --  Upsert Row Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Podbean OAuth  --  Reconcile Unknown Episode": {
+      "main": [
+        [
+          {
+            "node": "Podbean  --  Look Up Unknown Episode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Podbean  --  Look Up Unknown Episode": {
+      "main": [
+        [
+          {
+            "node": "Reconcile Unknown Episode  --  Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconcile Unknown Episode  --  Verdict": {
+      "main": [
+        [
+          {
+            "node": "IF  --  Unknown Episode Recovered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF  --  Unknown Episode Recovered": {
+      "main": [
+        [
+          {
+            "node": "Respond  --  Unknown Episode Recovered",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF  --  Unknown Episode Confirmed Absent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF  --  Unknown Episode Confirmed Absent": {
+      "main": [
+        [
+          {
+            "node": "Idempotency  --  Upsert Row Received",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond  --  Publish Outcome Unknown",
             "type": "main",
             "index": 0
           }
