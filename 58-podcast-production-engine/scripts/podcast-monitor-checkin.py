@@ -49,6 +49,7 @@ import fcntl
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import shlex
@@ -80,6 +81,13 @@ MAX_TICK_MEMORY = 64
 MAX_PENDING_ALERTS = 50
 REASON_MAX_CHARS = 200
 MESSAGE_MAX_CHARS = 400
+# podcast_monitor.py runs its configured tasks one after another, then the
+# daily with-leads sweep, then alert processing. The default check-in budget
+# covers that whole run so no task is killed mid-run by the budget. The two
+# allowance numbers mirror podcast_monitor.py's own timeouts.
+ALERT_DEDUP_ALLOWANCE_SECONDS = 30
+DAILY_SWEEP_FALLBACK_SECONDS = 120
+DEFAULT_MAX_BUDGET_SECONDS = 3600
 
 # The only monitor task scripts this check-in will let podcast_monitor.py run.
 # They are deterministic: no model call, no agent turn. A task configured in
@@ -276,15 +284,22 @@ def _load_monitor_tasks():
         return None, "monitor-tasks.json unreadable or empty"
     names = []
     blocked = []
+    total_timeout = 0.0
+    journey_timeout = None
     for item in data:
         if not isinstance(item, dict):
             return None, "monitor-tasks.json has a non-object entry"
         name = item.get("name")
         command = item.get("command")
+        timeout = item.get("timeout_seconds")
         if not isinstance(name, str) or not name.strip():
             return None, "monitor-tasks.json has a task with no name"
         if not isinstance(command, str) or not command.strip():
             return None, "monitor-tasks.json task %s has no command" % name
+        if (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
+                or timeout <= 0):
+            return None, ("monitor-tasks.json task %s has an invalid timeout_seconds"
+                          % name)
         try:
             argv = shlex.split(command)
         except ValueError:
@@ -293,11 +308,18 @@ def _load_monitor_tasks():
             return None, "monitor-tasks.json task %s has an empty command" % name
         script = os.path.basename(argv[0])
         names.append(name.strip())
+        total_timeout += float(timeout)
+        if script == "journey.py" and journey_timeout is None:
+            journey_timeout = float(timeout)
         if script not in ALLOWED_TASK_SCRIPTS:
             blocked.append({"task": _sanitize_text(name, 64), "script": _sanitize_text(script, 80)})
     if not names:
         return None, "monitor-tasks.json has no tasks"
-    return {"names": names, "blocked": blocked}, None
+    daily = (journey_timeout if journey_timeout is not None
+             else float(DAILY_SWEEP_FALLBACK_SECONDS))
+    task_budget = int(math.ceil(total_timeout + daily + ALERT_DEDUP_ALLOWANCE_SECONDS)) + 1
+    return {"names": names, "blocked": blocked,
+            "task_budget_seconds": task_budget}, None
 
 
 # ---------------------------------------------------------------------------
@@ -456,10 +478,13 @@ def cmd_tick(args):
         return _emit(answer, EXIT_OK)
 
     every = mon_cfg["every_minutes"]
-    default_budget = max(5, (every * 60) // 5)
+    default_budget = max(5, tasks_cfg["task_budget_seconds"])
+    max_budget = max(DEFAULT_MAX_BUDGET_SECONDS, default_budget)
     budget = args.budget_seconds if args.budget_seconds is not None else default_budget
-    if not isinstance(budget, int) or isinstance(budget, bool) or budget < 5 or budget > 600:
-        return _reject("invalid_request", tick, enrollment["box_key"], "budget_seconds must be 5 to 600")
+    if (not isinstance(budget, int) or isinstance(budget, bool)
+            or budget < 5 or budget > max_budget):
+        return _reject("invalid_request", tick, enrollment["box_key"],
+                       "budget_seconds must be 5 to %d" % max_budget)
 
     try:
         os.makedirs(db_dir, exist_ok=True)
@@ -654,7 +679,7 @@ def _build_parser():
         "--budget-seconds",
         type=int,
         default=None,
-        help="overall answer budget in seconds (default: one fifth of the monitor interval)",
+        help="overall answer budget in seconds (default: the monitor task allowance)",
     )
     tick.set_defaults(func=cmd_tick)
     verify = sub.add_parser("verify", help="read-only enrollment and config check")

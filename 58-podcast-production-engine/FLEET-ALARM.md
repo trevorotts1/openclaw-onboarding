@@ -153,7 +153,12 @@ What the script does for one tick:
   interval and a bounded tick ledger (64 ids), mode 0600. A new tick in an interval that already
   ran does not run the monitor again; it reports the current status.
 - Runs the monitor with a child budget of `max(2, budget - 1)` seconds so the answer leaves the
-  box before the transport timeout.
+  box before the transport timeout. When `--budget-seconds` is omitted the budget is the whole
+  monitor allowance: the sum of the configured task `timeout_seconds` plus the daily sweep
+  timeout plus the alert allowance (30 seconds) plus one second. For the shipped seven
+  120-second tasks that is `7 * 120 + 120 + 30 + 1 = 991` seconds, so the child timeout
+  (`990` seconds) covers the tasks, the daily sweep and alert processing without killing a task
+  mid-run.
 - Reads `monitor-status.json` and `alert-undelivered.json` beside the job database. It decides
   health from `monitor-status.json`, not from the monitor's exit code: `last_run` must parse and
   be at or after the start of the current interval (fresh), every task in `config/monitor-tasks.json`
