@@ -66,6 +66,7 @@ Inbound webhook signature verification (HMAC-SHA256):
 """
 
 import argparse
+import fcntl
 import hashlib
 import hmac
 import json
@@ -558,18 +559,75 @@ def _run_guest_invite(argv, db_path):
     return proc.returncode, payload, detail
 
 
+def _duo_invitation_lock(db_path, job_id):
+    """Non-blocking exclusive lock for one job's Duo invitation step.
+
+    Held from the first read through the guest_invite.py call so two
+    deliveries of the same job can never both invite; the OS releases it if
+    the worker dies. The file name is a digest of the job ID only. Returns
+    (fd, why): why is "" on success, busy or error otherwise.
+    """
+    key = hashlib.sha256(str(job_id).encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                        ".duo-invite-%s.lock" % key)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None, "error"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None, "busy"
+    return fd, ""
+
+
 def _duo_invitation(job_id):
     """Make, finish or reuse the one interview invitation for a Duo interview
     job. Returns None when the job is not a Duo interview job, else a small
     result dict with action already_invited, sent, resent, refused, off or
     failed.
 
-    A live invitation (sent, opened, finished) is reused: no second invitation
-    and no second message. An undelivered invitation (state created: its send
-    failed) is finished with guest_invite.py resend. Otherwise guest_invite.py
-    create makes the invitation. The opt-out, finished and time checks and the
-    delivery all stay in guest_invite.py."""
+    One exclusive lock per job is held from the first read through the end of
+    the guest_invite.py call, and the invitations are read under it, so two
+    deliveries of the same event at once send one link. A delivery that finds
+    the lock taken leaves the invitation to the holding delivery and answers
+    already_invited, as a repeat does. A live invitation (sent, opened,
+    finished) is reused: no second invitation and no second message. An
+    undelivered invitation (state created: its send failed) is finished with
+    guest_invite.py resend. Otherwise guest_invite.py create makes the
+    invitation. The opt-out, finished and time checks and the delivery all
+    stay in guest_invite.py."""
     db_path = _db_path()
+    lock_fd, why = _duo_invitation_lock(db_path, job_id)
+    if why:
+        job = _invitation_job(db_path, job_id)
+        if job is None \
+                or _product_value(job.get("product")) != DUO_PRODUCT \
+                or str(job.get("mode") or "").strip() != INTERVIEW_MODE:
+            return None
+        if why == "busy":
+            return {"action": "already_invited"}
+        return {"action": "failed",
+                "detail": "the Duo invitation lock could not be taken"}
+    try:
+        return _duo_invitation_under_lock(job_id, db_path)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
+
+
+def _duo_invitation_under_lock(job_id, db_path):
+    """The invitation read and make/resend, under the job's exclusive lock."""
     job = _invitation_job(db_path, job_id)
     if job is None:
         return None

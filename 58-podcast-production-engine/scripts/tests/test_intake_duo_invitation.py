@@ -11,7 +11,8 @@
 # expired) and the client's Duo invite hook (workflow 07) gets the link.
 # Basic, Personal and Roundtable jobs and a client with Duo switched off make
 # none; a repeated webhook, an operator retry or a later delivery reuse the
-# live invitation and never send a second message; a failed send keeps the
+# live invitation and never send a second message, including two identical
+# deliveries at once; a failed send keeps the
 # survey and the job, records the problem for the operator, and the later
 # retry finishes it.
 #
@@ -31,6 +32,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -390,6 +392,59 @@ class DuoInvitationIntakeTests(unittest.TestCase):
         self.assertEqual(len(self._rows("SELECT * FROM podcast_invitations")), 1)
         self.assertEqual(len(self.delivered), 1, "no second message")
         self.assertEqual(len(self.ghl.paths), reads_after_first)
+
+    # -- two identical deliveries at once make one invitation, one message ---
+
+    def test_concurrent_identical_deliveries_make_one_sent_invitation_and_one_message(self):
+        body = self._body(contact="CNTrace000000001")
+        in_post = threading.Event()
+        release = threading.Event()
+        real_post = GI._post_invitation
+
+        def held_post(hook_url, post_body, custom_value):
+            in_post.set()
+            release.wait(timeout=30)
+            return real_post(hook_url, post_body, custom_value)
+
+        results = {}
+
+        def deliver(name):
+            try:
+                results[name] = self._handle(body)
+            except Exception as exc:  # noqa: BLE001 - reported by assertions
+                results[name] = {"exception": "%s: %s" % (type(exc).__name__, exc)}
+
+        with mock.patch.object(GI, "_post_invitation", held_post):
+            first = threading.Thread(target=deliver, args=("first",))
+            first.start()
+            self.assertTrue(in_post.wait(timeout=30),
+                            "the first delivery never reached the invite post")
+            second = threading.Thread(target=deliver, args=("second",))
+            second.start()
+            second.join(timeout=60)
+            self.assertFalse(second.is_alive(),
+                             "the second delivery waited on the first")
+            release.set()
+            first.join(timeout=60)
+        self.assertFalse(first.is_alive(), "the first delivery never finished")
+        self.assertEqual(results["first"].get("status"), "accepted", results["first"])
+        self.assertEqual(results["first"]["duo_invitation"]["action"], "sent",
+                         results["first"])
+        self.assertEqual(results["second"].get("status"), "duplicate",
+                         results["second"])
+        self.assertEqual(results["second"]["duo_invitation"]["action"],
+                         "already_invited", results["second"])
+        job_id = results["first"]["job_id"]
+        rows = self._rows(
+            "SELECT * FROM podcast_invitations WHERE job_id = ? ORDER BY invitation_id",
+            (job_id,))
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["state"], "sent")
+        self.assertEqual(len(self.posts), 1, "only the holder attempted the send")
+        self.assertEqual(len(self.delivered), 1, "one guest message")
+        self.assertEqual(self.delivered[0][1]["invitation_id"],
+                         rows[0]["invitation_id"])
+        self.assertEqual(self._alerts(), [])
 
     # -- a failed send keeps the job, records it, and the retry finishes it --
 
