@@ -122,6 +122,14 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   const legacyShort = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: shortReason }, 'chan-a');
   assert.strictEqual(legacyShort.idempotency_verdict, 'unknown_lookup');
   assert.strictEqual(legacyShort.unknown_episode_id, 'E3');
+  // If the 500-char cut also removes the episode id, the row still never proceeds.
+  const publishedIdLate = { episode: { title: 'Episode ' + 'x'.repeat(300), content: 'Real show note text. '.repeat(20), id: 'E4' } };
+  const cutNoId = oldWriterReason(publishedIdLate, { readback_failed: true, readback_errors: ['readback: logo is empty'] });
+  assert.strictEqual(cutNoId.length, 500);
+  assert.ok(!cutNoId.includes('"id"'));
+  const legacyCutNoId = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: cutNoId }, 'chan-a');
+  assert.strictEqual(legacyCutNoId.idempotency_verdict, 'in_flight');
+  assert.strictEqual(legacyCutNoId.idempotency_refusal_reason, 'publish_outcome_unknown');
   assert.strictEqual(verdictJson({ idempotency_key: 'k1', status: 'failed', reason: '{"error":"create rejected"}' }, 'chan-a').idempotency_verdict, 'proceed');
   // Reconcile verdict after the recorded-episode lookup.
   const rvCode = N['Reconcile Unknown Episode  --  Verdict'].parameters.jsCode;
