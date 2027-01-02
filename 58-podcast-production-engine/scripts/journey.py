@@ -517,8 +517,9 @@ def _read_job(conn, job_id):
 def _job_receipts(conn, job_id):
     complete = set()
     latest = {}
+    begun = {}
     if not _table_exists(conn, "podcast_step_receipts"):
-        return {"complete": complete, "latest": latest}
+        return {"complete": complete, "latest": latest, "begun": begun}
     rows = conn.execute(
         "SELECT step, action, state, begun_at, completed_at "
         "FROM podcast_step_receipts WHERE job_id = ?", (job_id,)
@@ -531,7 +532,12 @@ def _job_receipts(conn, job_id):
         stamp = row["completed_at"] or row["begun_at"]
         if stamp:
             latest[step] = _max_ts(latest.get(step), stamp)
-    return {"complete": complete, "latest": latest}
+        started = _parse_ts(row["begun_at"])
+        if started is not None:
+            prev_started = _parse_ts(begun.get(step))
+            if prev_started is None or started < prev_started:
+                begun[step] = row["begun_at"]
+    return {"complete": complete, "latest": latest, "begun": begun}
 
 
 def _job_artifacts(conn, job_id):
@@ -778,28 +784,66 @@ def _product_of(job):
     return _text(job.get("mode")) or "basic"
 
 
-def _finished_durations(jobs):
+def _writing_finish(arts, latest):
+    """Step-own finish time of the writing and artwork stage."""
+    done_at = None
+    for step in WRITING_STEPS + ("9", "10"):
+        if step in latest:
+            done_at = _max_ts(done_at, latest[step])
+    for step in ("9", "10"):
+        for item in arts.get(step) or []:
+            done_at = _max_ts(done_at, item.get("recorded_at"))
+    return done_at
+
+
+def _audio_finish(latest):
+    """Step-own finish time of the voice and audio stage."""
+    done_at = None
+    for step in ("11", "14"):
+        if step in latest:
+            done_at = _max_ts(done_at, latest[step])
+    return done_at
+
+
+def _finished_durations(conn, jobs):
+    """Per-stage durations from each step's own begun and completed times."""
     groups = {}
     for job in jobs:
         if (job.get("status") or "") != "complete":
             continue
-        created = _parse_ts(job.get("created_at"))
-        completed = _parse_ts(job.get("completed_at"))
-        if created is None or completed is None:
+        job_id = _text(job.get("job_id"))
+        if not job_id:
             continue
-        minutes = (completed - created).total_seconds() / 60.0
-        if minutes < 0:
-            continue
-        groups.setdefault(_product_of(job), []).append((completed, minutes))
+        receipts = _job_receipts(conn, job_id)
+        latest = receipts["latest"]
+        begun = receipts["begun"]
+        arts = _job_artifacts(conn, job_id)
+        product = _product_of(job)
+        starts = [_parse_ts(begun.get(step)) for step in WRITING_STEPS]
+        starts = [t for t in starts if t is not None]
+        finish = _parse_ts(_writing_finish(arts, latest))
+        if starts and finish is not None:
+            minutes = (finish - min(starts)).total_seconds() / 60.0
+            if minutes >= 0:
+                groups.setdefault(product, {}).setdefault("writing", []).append(
+                    (finish, minutes))
+        audio_start = _parse_ts(begun.get("11"))
+        audio_finish = _parse_ts(_audio_finish(latest))
+        if audio_start is not None and audio_finish is not None:
+            minutes = (audio_finish - audio_start).total_seconds() / 60.0
+            if minutes >= 0:
+                groups.setdefault(product, {}).setdefault("audio", []).append(
+                    (audio_finish, minutes))
     out = {}
-    for product, items in groups.items():
-        items.sort(key=lambda pair: pair[0])
-        out[product] = [minutes for _completed, minutes in items]
+    for product, stages in groups.items():
+        for stage, items in stages.items():
+            items.sort(key=lambda pair: pair[0])
+            out.setdefault(stage, {})[product] = [minutes for _done, minutes in items]
     return out
 
 
-def _stage_durations(jobs, cfg):
-    groups = _finished_durations(jobs)
+def _stage_durations(conn, jobs, cfg):
+    groups = _finished_durations(conn, jobs)
     rules = {
         "writing": _stage_rule(cfg, "writing"),
         "audio": _stage_rule(cfg, "audio"),
@@ -807,7 +851,7 @@ def _stage_durations(jobs, cfg):
     result = {}
     for stage, rule in rules.items():
         per_product = {}
-        for product, durations in groups.items():
+        for product, durations in (groups.get(stage) or {}).items():
             if len(durations) < rule["minimum_finished_jobs"]:
                 per_product[product] = rule["fallback_minutes"]
                 continue
@@ -1510,14 +1554,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
               "repair failed step and resume writing or artwork",
               writing_deadline, "operator")
     elif writing_ok:
-        done_at = None
-        for step in WRITING_STEPS + ("9", "10"):
-            if step in latest:
-                done_at = _max_ts(done_at, latest[step])
-        for item in arts.get("9") or []:
-            done_at = _max_ts(done_at, item.get("recorded_at"))
-        for item in arts.get("10") or []:
-            done_at = _max_ts(done_at, item.get("recorded_at"))
+        done_at = _writing_finish(arts, latest)
         done_at = done_at or job.get("updated_at") or now_s
         b.add(5, "ok", _ev(writing_ev), done_at, NEXT_BY_HANDOFF[5],
               writing_deadline, "engine")
@@ -1589,10 +1626,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
             b.add(6, "failed", _ev(ev), job.get("updated_at"),
                   "repair failed step 11 Audio and resume", audio_deadline, "operator")
         elif audio_done:
-            done_at = None
-            for step in ("11", "14"):
-                if step in latest:
-                    done_at = _max_ts(done_at, latest[step])
+            done_at = _audio_finish(latest)
             done_at = done_at or job.get("updated_at") or now_s
             b.add(6, "ok", _ev(audio_ev), done_at, NEXT_BY_HANDOFF[6],
                   audio_deadline, "engine")
@@ -1656,7 +1690,8 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                   "podbean_permalink_present": True, "publish_state": status,
                   "publish_timestamp": job.get("publish_timestamp"),
                   "episode_number": job.get("episode_number")}
-            happened = job.get("publish_timestamp") or job.get("updated_at")
+            happened = (job.get("publish_timestamp") or latest.get("15")
+                        or job.get("updated_at"))
             b.add(7, "ok", _ev(ev), happened or now_s, NEXT_BY_HANDOFF[7], None, "engine")
         elif pt is not None and pt <= now_dt and not publish_live:
             ev = {"proof": "publish_overdue", "publish_state": status,
@@ -1747,12 +1782,18 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     delivery_fail = status == "failed" and fs in (17, 18)
     reached9 = h8_state == "ok" or bool(job_deliveries) or delivery_fail
     if reached9:
-        h8_time = None
-        if 8 in b.rows and h8_state == "ok":
-            h8_time = _parse_ts(b.rows[8].get("happened_at"))
+        # The delivery clock starts when the live episode link exists (handoff
+        # 7), not when link-back drew its receipt, so a late write-back never
+        # resets it.
+        live_time = None
+        row7 = b.rows.get(7)
+        if row7 is not None and row7.get("state") == "ok":
+            live_time = _parse_ts(row7.get("happened_at"))
+        elif pt is not None and pt <= now_dt:
+            live_time = pt
         delivery_deadline = None
-        if h8_time is not None:
-            delivery_deadline = _fmt(h8_time + timedelta(minutes=live_minutes))
+        if live_time is not None:
+            delivery_deadline = _fmt(live_time + timedelta(minutes=live_minutes))
         channels = {}
         latest_at = None
         for channel in DELIVERY_CHANNELS:
@@ -1928,7 +1969,7 @@ def _sweep(conn, args, ctx):
         cases_list = intake_cases or []
         entities = _build_entities(conn, jobs, ledger, cases_list)
         prev_all = _read_all_journey(conn)
-        ctx["durations"] = _stage_durations(jobs, ctx["cfg"])
+        ctx["durations"] = _stage_durations(conn, jobs, ctx["cfg"])
         ctx["deliveries"] = deliveries
 
         rows_written = 0
