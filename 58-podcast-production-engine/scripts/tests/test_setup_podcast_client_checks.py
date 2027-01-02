@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -145,6 +147,79 @@ class ProvisionLastNameTests(_Case):
         self.assertEqual(status, "OK")
         self.assertIsNotNone(seen.get("env"))
         self.assertEqual(seen["env"].get("PODCAST_CLIENT_LAST_NAME"), "Unitlast")
+
+
+class MonitorRunTests(_Case):
+    """monitor_run passes only on a fresh status whose tasks all passed."""
+
+    def setUp(self):
+        super().setUp()
+        self.db_dir = os.path.join(self.dir, "state")
+        os.makedirs(self.db_dir)
+        self.status_path = os.path.join(self.db_dir, "monitor-status.json")
+        patcher = mock.patch.dict(os.environ, {
+            "PODCAST_DB_PATH": os.path.join(self.db_dir, "podcast-engine.db"),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run_with(self, status, rc=0):
+        if status is not None:
+            Path(self.status_path).write_text(
+                status if isinstance(status, str) else json.dumps(status),
+                encoding="utf-8",
+            )
+        with mock.patch.object(SF, "_run", return_value=(rc, "")):
+            return SF._run_monitor_run({"values": {}, "receipts": self.receipts})
+
+    def _status(self, **overrides):
+        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        status = {
+            "last_run": now,
+            "tasks": {
+                "intake_reconcile": {"ok": True},
+                "journey_sweep": {"ok": True},
+            },
+            "daily": {"ok": True, "reason": "ok"},
+        }
+        status.update(overrides)
+        return status
+
+    def test_fresh_status_with_every_task_passed_is_ok(self):
+        status, note = self._run_with(self._status())
+        self.assertEqual(status, "OK")
+        self.assertIn("fresh", note)
+
+    def test_failed_task_fails_and_names_the_task(self):
+        status, note = self._run_with(self._status(tasks={
+            "intake_reconcile": {"ok": True},
+            "delete_guest_samples_due": {"ok": False},
+        }))
+        self.assertEqual(status, "FAIL")
+        self.assertIn("delete_guest_samples_due", note)
+
+    def test_skipped_task_is_not_a_pass(self):
+        status, note = self._run_with(self._status(tasks={
+            "intake_reconcile": {"ok": True},
+            "journey_sweep": {"ok": None},
+        }))
+        self.assertEqual(status, "FAIL")
+        self.assertIn("journey_sweep", note)
+
+    def test_stale_last_run_fails(self):
+        status, note = self._run_with(self._status(last_run="2026-01-01T00:00:00Z"))
+        self.assertEqual(status, "FAIL")
+        self.assertIn("not fresh", note)
+
+    def test_daily_sweep_not_passed_fails(self):
+        status, note = self._run_with(self._status(daily={"ok": None, "reason": "journey.py missing"}))
+        self.assertEqual(status, "FAIL")
+        self.assertIn("daily sweep", note)
+
+    def test_missing_status_file_fails(self):
+        status, note = self._run_with(None)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("monitor-status.json", note)
 
 
 if __name__ == "__main__":

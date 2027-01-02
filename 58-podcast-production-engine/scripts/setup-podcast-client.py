@@ -1597,17 +1597,62 @@ def _capability_record_path():
     return os.path.join(_state_dir(), CAPABILITY_RECORD_NAME)
 
 
+def _parse_iso_utc(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    probe = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+    try:
+        parsed = datetime.fromisoformat(probe)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _run_monitor_run(ctx):
     missing = _missing_helper("podcast_monitor.py")
     if missing:
         return "FAIL", missing
+    # Monitor writes last_run at whole-second precision; compare from this second.
+    run_start = datetime.now(timezone.utc).replace(microsecond=0)
     rc, out = _run(["python3", _helper("podcast_monitor.py"), "run"], 900)
     _save_output(ctx["receipts"], "monitor_run", out)
     if rc != 0:
         return "FAIL", "podcast_monitor.py run exited %d" % rc
-    if not os.path.isfile(_monitor_status_path()):
+    path = _monitor_status_path()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            status = json.load(fh)
+    except OSError:
         return "FAIL", "podcast_monitor.py exited 0 but monitor-status.json is not beside the job database"
-    return "OK", "monitor run completed and monitor-status.json is beside the job database"
+    except ValueError:
+        return "FAIL", "monitor-status.json is not valid JSON"
+    if not isinstance(status, dict):
+        return "FAIL", "monitor-status.json is not a status object"
+    last_run = _parse_iso_utc(status.get("last_run"))
+    if last_run is None or last_run < run_start:
+        return "FAIL", "monitor-status.json last_run is not fresh from this run"
+    tasks = status.get("tasks")
+    if not isinstance(tasks, dict) or not tasks:
+        return "FAIL", "monitor-status.json holds no task results"
+    bad = sorted(
+        name for name, result in tasks.items()
+        if not (isinstance(result, dict) and result.get("ok") is True)
+    )
+    if bad:
+        return "FAIL", "monitor run did not pass every required task: " + ", ".join(bad)
+    daily = status.get("daily")
+    if not (isinstance(daily, dict) and daily.get("ok") is True):
+        reason = daily.get("reason") if isinstance(daily, dict) else ""
+        return "FAIL", "monitor daily sweep did not pass%s" % (
+            ": " + str(reason) if reason else ""
+        )
+    return (
+        "OK",
+        "monitor run passed every required task and monitor-status.json is fresh from this run",
+    )
 
 
 def _run_rollout_record(ctx):
@@ -1978,8 +2023,14 @@ def build_steps(values):
             "id": "monitor_run",
             "kind": "auto",
             "title": "Run the monitor and check its status",
-            "does": "python3 podcast_monitor.py run.",
-            "readback": "Exit 0 and monitor-status.json beside the job database with a fresh last_run.",
+            "does": (
+                "python3 podcast_monitor.py run, then read monitor-status.json: last_run must be "
+                "fresh from this run, every required task ok true and the daily sweep ok true."
+            ),
+            "readback": (
+                "Exit 0 and monitor-status.json beside the job database with last_run fresh from "
+                "this run, every task ok true and daily ok true."
+            ),
             "undo": "Read and record only; no deletion.",
             "run": _run_monitor_run,
         },

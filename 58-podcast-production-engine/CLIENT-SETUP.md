@@ -561,9 +561,11 @@ workflows and leave them Draft.
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
-Exit 0 AND `monitor-status.json` beside the job database with a fresh
-`last_run`. Check the task results and freshness; a failed read is never a
-healthy check.
+Exit 0 AND `monitor-status.json` beside the job database with a `last_run`
+fresh from this run, every task `ok` true (a skipped task with `ok` null does
+not count) and the daily sweep `ok` true. A file that merely exists, a stale
+`last_run` or any failed or skipped task is FAIL with the task names; a failed
+read is never a healthy check.
 
 ### 20. rollout_record (auto)
 
