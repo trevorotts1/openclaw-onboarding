@@ -288,11 +288,12 @@ already keep private.
 | 14 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
 | 15 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
 | 16 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
-| 17 | `journey_sweep` | auto | `journey.py sweep`. |
-| 18 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
-| 19 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
-| 20 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 21 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 17 | `survey_reminders` | manual | Add the partial-survey entry trigger on the reminder workflows 02 and 02a so a half-done survey starts the reminder; keep them Draft and off until activation. |
+| 18 | `journey_sweep` | auto | `journey.py sweep`. |
+| 19 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
+| 20 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
+| 21 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
+| 22 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -526,11 +527,33 @@ survey trigger on 01a. Confirm the required actions before any authorized
 activation of the new copies. Keep old copies in Draft, ads off and traffic
 held.
 
-### 17. journey_sweep (auto)
+### 17. survey_reminders (manual)
+
+The two lead-did-not-complete reminder workflows, 02-Fb Podcast Lead That DID
+NOT COMPLETE INTERVIEW (workflow 02) and 02a-2nd Fb Podcast Interview (Lead
+That DID NOT COMPLETE INTERVIEW) (workflow 02a), are the reminder for a guest
+who starts an intake survey and leaves it half done. In the authorized workflow
+builder add the partial-survey entry trigger on both: the builder's survey
+started or partial submission trigger (or the partial contact creation
+trigger), pointed at the intake surveys picked from the builder's own survey
+list. Record the exact trigger label.
+
+Both workflows stay Draft and inactive: the trigger starts nothing until the
+later authorized activation. Do not add a Facebook lead trigger here; that is
+the `facebook_triggers` step.
+
+Read-back: both workflows show the partial-survey entry trigger for the intake
+survey, both still Draft and inactive, and no message was sent or tested.
+`--confirm survey_reminders` refuses until every earlier step is OK.
+
+Undo: restore the earlier workflow version from version history on both
+workflows and leave them Draft.
+
+### 18. journey_sweep (auto)
 
     python3 58-podcast-production-engine/scripts/journey.py sweep
 
-### 18. monitor_run (auto)
+### 19. monitor_run (auto)
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
@@ -538,14 +561,14 @@ Exit 0 AND `monitor-status.json` beside the job database with a fresh
 `last_run`. Check the task results and freshness; a failed read is never a
 healthy check.
 
-### 19. rollout_record (auto)
+### 20. rollout_record (auto)
 
     python3 58-podcast-production-engine/scripts/rollout_record.py
 
 Writes `rollout-record.json` beside the job database and keeps a private copy
 in the receipts.
 
-### 20. alarm_enrollment (manual)
+### 21. alarm_enrollment (manual)
 
 Enroll this box in the fleet alarm (F47) and confirm one independent check-in
 returns this box's fresh monitor status. F47 is a separate follow-up build; if
@@ -553,7 +576,7 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 21. survey_links (manual, last, after G10)
+### 22. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -697,6 +720,8 @@ After `journey_sweep`, `monitor_run` and `rollout_record`:
 - The box capability record is loaded by Skill 44 and admits `surveys.list` and
   `surveys.submissions.list` for this location only, so the lost-survey check
   runs instead of reporting unknown.
+- The reminder workflows 02 and 02a carry the partial-survey entry trigger for
+  the intake survey and stay Draft and inactive until activation.
 - `rollout-record.json` is written beside the job database and a private copy
   is saved.
 - No survey link has been switched yet. That is the last step. No switch runs
@@ -743,6 +768,7 @@ Per-step undo is in the steps table and each step above.
 | `trial_receipt` | Operator in the authorized trial. |
 | `survey_fill` | Person or authorized Skill 6 browser control for the client's surveys and workflows. |
 | `facebook_triggers` | Authorized workflow builder: connected page and form selected by hand. |
+| `survey_reminders` | Authorized workflow builder: partial-survey entry trigger added on 02 and 02a by hand; both stay Draft and inactive. |
 | `alarm_enrollment` | Operator, through F47 once F47 is present. |
 | `survey_links` | Operator after G10, last. |
 
@@ -762,4 +788,6 @@ Per-step undo is in the steps table and each step above.
 - No second five-minute schedule and no gateway restart by hand.
 - No secret, token, key or client value in Git; no secret printed.
 - No root run.
+- No workflow activated; the reminder workflows 02 and 02a stay Draft and off
+  until the later authorized activation.
 - No ads on, no voice path on, no F28 on until G7 and separate activation.

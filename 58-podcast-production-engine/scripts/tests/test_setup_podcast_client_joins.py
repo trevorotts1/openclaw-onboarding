@@ -297,5 +297,42 @@ class SurveyReadsTests(_Case):
         self.assertEqual(ids[start:start + 2], ["share_fields", "survey_reads"])
 
 
+class SurveyRemindersStepTests(_Case):
+    """The partial-survey reminder step is one named manual step, off until activation."""
+
+    def _steps(self):
+        return SF.build_steps({
+            "client": {
+                "slug": "unit-test-client",
+                "email": "unit-test-client-email",
+                "time_zone": "America/New_York",
+                "location_id": "unit-test-location-0001",
+            },
+            "shows": [{"slug": "UNIT_TEST", "expected_channel": "unit-test-channel-01"}],
+        })
+
+    def test_one_named_manual_step_right_after_facebook_triggers(self):
+        steps = self._steps()
+        ids = [step["id"] for step in steps]
+        start = ids.index("facebook_triggers")
+        self.assertEqual(ids[start:start + 2], ["facebook_triggers", "survey_reminders"])
+        self.assertEqual(steps[ids.index("survey_reminders")]["kind"], "manual")
+        self.assertEqual(ids.count("survey_reminders"), 1)
+
+    def test_step_names_the_reminder_workflows_and_stays_off_until_activation(self):
+        step = next(s for s in self._steps() if s["id"] == "survey_reminders")
+        text = " ".join([step["title"], step["does"], step["readback"], step["undo"]])
+        for token in (
+            "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW",
+            "02a-2nd Fb Podcast Interview",
+            "partial-survey entry trigger",
+            "half done",
+            "Draft",
+            "inactive",
+            "activation",
+        ):
+            self.assertIn(token, text)
+
+
 if __name__ == "__main__":
     unittest.main()

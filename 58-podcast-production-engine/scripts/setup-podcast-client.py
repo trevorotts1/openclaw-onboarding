@@ -1931,6 +1931,34 @@ def build_steps(values):
             "undo": "Restore the prior workflow versions; keep old copies in Draft; leave ads off.",
         },
         {
+            "id": "survey_reminders",
+            "kind": "manual",
+            "title": "Connect the partial-survey reminder workflows, off until activation",
+            "does": (
+                "In the authorized workflow builder open this client's two lead-did-not-complete "
+                "reminder workflows, 02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW "
+                "(workflow 02) and 02a-2nd Fb Podcast Interview (Lead That DID NOT COMPLETE "
+                "INTERVIEW) (workflow 02a), and add the partial-survey entry trigger that "
+                "starts the reminder when a guest leaves an intake survey half done: the "
+                "builder's survey started or partial submission trigger (or the partial "
+                "contact creation trigger), pointed at the intake surveys picked from the "
+                "builder's own survey list, never typed from memory. Read the exact trigger "
+                "label from the builder. Leave both workflows Draft and inactive: the trigger "
+                "starts nothing until the later authorized activation. Do not add a Facebook "
+                "lead trigger here; that is the facebook_triggers step. Confirm only after "
+                "the read-back on screen."
+            ),
+            "readback": (
+                "Both reminder workflows (02 and 02a) show the partial-survey entry trigger "
+                "for the intake survey, both still Draft and inactive, and no message was "
+                "sent or tested."
+            ),
+            "undo": (
+                "Restore the earlier workflow version from version history on both workflows "
+                "and leave them Draft."
+            ),
+        },
+        {
             "id": "journey_sweep",
             "kind": "auto",
             "title": "Run the journey sweep",
