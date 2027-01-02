@@ -272,7 +272,27 @@ def _job_row(conn, job_id):
         raise InviteError("job database is missing podcast_jobs")
     if row is None:
         raise InviteError("job not found: %s" % job_id)
-    return dict(row)
+    job = dict(row)
+    _names_from_stored_payload(conn, job)
+    return job
+
+def _names_from_stored_payload(conn, job):
+    """Learn the show and host names the way podcast_state._job_show_name and
+    publish_destination do: the stored canonical intake payload first, then the
+    job row. A survey-bridged job keeps them in its stored payload and leaves
+    the row empty, so the invite body and the invitation row carry them."""
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            (job.get("job_id"),)).fetchone()
+        payload = json.loads(row[0]) if row is not None and row[0] else None
+    except (sqlite3.Error, TypeError, ValueError):
+        payload = None
+    if isinstance(payload, dict):
+        for field in ("show_name", "host_name"):
+            value = _clean(payload.get(field))
+            if value:
+                job[field] = value
 
 def _invitation_row(conn, invitation_id):
     try:
@@ -586,15 +606,19 @@ def _deliver(action, client, invitation, job, token, base, hook_url, check_time=
 # Commands
 # ---------------------------------------------------------------------------
 
-def _invitation_create_args(args):
+def _invitation_create_args(args, show_name=""):
     """The podcast_state.py invitation create argv, with the saved question set
-    version when the host question library exists beside the job database.
+    version when the host question library exists beside the job database and
+    the show name the job carries (a survey-bridged job keeps it in its stored
+    payload, not the job row).
 
     An invitation saves the version it was invited with (F56). Before the first
     library save the command is exactly as it was.
     """
     argv = ["invitation", "create", "--job-id", args.job_id,
             "--contact-id", args.contact_id, "--purpose", args.purpose]
+    if _clean(show_name):
+        argv.extend(["--show-name", _clean(show_name)])
     question_set_version = _question_set_version_for_new_invitation()
     if question_set_version:
         argv.extend(["--question-set-version", question_set_version])
@@ -648,7 +672,7 @@ def cmd_create(args):
     # stale ready mark still on the contact.
     if _clean(args.purpose) == "interview":
         _reset_contact_voice_state(client, _clean(args.contact_id))
-    out = _podcast_state(_invitation_create_args(args))
+    out = _podcast_state(_invitation_create_args(args, job.get("show_name")))
     invitation_id = _clean(out.get("invitation_id"))
     token = _clean(out.get("raw_token_shown_once"))
     if not invitation_id or not token:
