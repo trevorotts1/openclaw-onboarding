@@ -613,6 +613,13 @@ def cmd_create(args):
     client = _make_client(job.get("location_id"))
     # invitation create takes the job's product, so the hook is chosen from it.
     hook_url = _invite_hook_url(client, job.get("product"))
+    # A new interview invitation starts the guest's ready state fresh; a
+    # progress link for the same guest never clears a finished interview.
+    # Reset BEFORE the invitation is created so a failed reset leaves no
+    # never-delivered invitation row behind for a retry to resend with the
+    # stale ready mark still on the contact.
+    if _clean(args.purpose) == "interview":
+        _reset_contact_voice_state(client, _clean(args.contact_id))
     out = _podcast_state(_invitation_create_args(args))
     invitation_id = _clean(out.get("invitation_id"))
     token = _clean(out.get("raw_token_shown_once"))
@@ -623,10 +630,6 @@ def cmd_create(args):
         invitation = _invitation_row(conn, invitation_id)
     finally:
         conn.close()
-    # A new interview invitation starts the guest's ready state fresh; a
-    # progress link for the same guest never clears a finished interview.
-    if _clean(invitation.get("purpose")) == "interview":
-        _reset_contact_voice_state(client, _clean(invitation.get("contact_id")))
     return _deliver("create", client, invitation, job, token, base, hook_url)
 
 def _requeue_and_deliver(action, invitation_id, guest_requested=False):
