@@ -325,8 +325,10 @@ three subcommands in this order:
      job-id is the state writer's job id) lands a card in the Podcast
      workspace before the first pipeline step executes. The episode title
      does not exist at create time (podcast_jobs.episode_title is produced
-     later in the pipeline), so the card lands with a "Title pending"
-     placeholder; the real title rides the dashboard, not the board.
+     later in the pipeline), so the card lands with a "{show_name}, {format},
+     title coming" placeholder that names the show and the format; the first
+     saved episode title replaces the placeholder on the board through
+     patch-title.
      run-begin is idempotent, and the writer mirrors it on the duplicate
      paths too, so a card missed while the board was down heals on the next
      submission.
