@@ -162,5 +162,56 @@ class DeliveryProofNeedsEpisodeLinkTests(_RecordCase):
         self.assertEqual(records[0][records[0].index("--state") + 1], "unconfirmed")
 
 
+class FakeVerifyClient:
+    """Convert and Flow contact stand-in for the callable link check."""
+
+    def __init__(self, contact_link):
+        self.location_id = "loc-one"
+        self.contact_link = contact_link
+        self.hold = ""
+
+    def get(self, path, version, query=None):
+        if path == "/locations/loc-one/customFields":
+            return {"customFields": [
+                {"id": "field-hold", "fieldKey": "contact.podcast_delivery_hold"},
+                {"id": "field-url", "fieldKey": "contact.podcast_survey_episode_url"},
+            ]}
+        if path == "/contacts/guest-1":
+            return {"contact": {"id": "guest-1", "locationId": "loc-one", "customFields": [
+                {"id": "field-url", "value": self.contact_link},
+                {"id": "field-hold", "value": self.hold},
+            ]}}
+        raise AssertionError("unexpected read: %s" % path)
+
+    def put(self, path, version, body):
+        for entry in body.get("customFields", []):
+            if entry.get("id") == "field-hold":
+                self.hold = entry.get("value", "")
+        return {"ok": True}
+
+
+class VerifyLinkCallableTests(_RecordCase):
+    """The link check is callable on its own and returns a clear result."""
+
+    def test_matching_link_returns_ok_and_releases_the_hold(self):
+        client = FakeVerifyClient(EPISODE_LINK)
+        DT._make_client = lambda location_id: client
+        result = DT.verify_link("pj_link_proof")
+        self.assertEqual(result["status"], "ok")
+        self.assertIs(result["matched"], True)
+        self.assertEqual(result["hold"], "no")
+        self.assertEqual(client.hold, "no")
+
+    def test_wrong_link_returns_held_and_sets_the_hold(self):
+        client = FakeVerifyClient(OTHER_LINK)
+        DT._make_client = lambda location_id: client
+        result = DT.verify_link("pj_link_proof")
+        self.assertEqual(result["status"], "held")
+        self.assertIs(result["matched"], False)
+        self.assertEqual(result["hold"], "yes")
+        self.assertEqual(client.hold, "yes")
+        self.assertTrue(result["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

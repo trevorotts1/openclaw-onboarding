@@ -15,6 +15,10 @@ F44. Commands:
                              and less than 48 hours old.
   summary --job-id <id>      print one JSON object: guests_total, guests_reached, failed.
 
+verify_link(job_id) is the verify-link check as a callable function returning one result
+dict (status ok or held, matched True or False, hold no or yes); the step driver can call
+it just before delivery.
+
 Proof only: provider answers map to sent, delivered or failed; with no proof the state is
 unconfirmed. It never messages anyone. The only Convert and Flow write is the
 podcast_delivery_hold contact field. It refuses to run as root.
@@ -490,10 +494,22 @@ def _delivery_rows(listing):
 # Commands
 # ---------------------------------------------------------------------------
 
-def cmd_verify_link(args):
+def verify_link(job_id):
+    """Compare the episode link saved on the guest's Convert and Flow record with
+    the job's Podbean link, and hold delivery when they do not match.
+
+    Callable on its own so the step driver can run it just before delivery.
+    Returns one result dict with a clear outcome:
+      status "ok"    -> matched True, hold "no", handoff 8 recorded ok
+      status "held"  -> matched False, hold "yes", reason set, link_mismatch case opened
+    Raises TrackerError when the check itself could not run.
+    """
+    if _running_as_root():
+        raise TrackerError("refuses to run as root")
+    job_id = _clean(job_id)
     conn = _open_db()
     try:
-        job = _job_row(conn, args.job_id, "job_id, contact_id, location_id, podbean_permalink")
+        job = _job_row(conn, job_id, "job_id, contact_id, location_id, podbean_permalink")
     finally:
         conn.close()
     job_id = _clean(job.get("job_id"))
@@ -515,11 +531,10 @@ def cmd_verify_link(args):
             "--evidence", "episode link on contact record matches the job Podbean link",
         ])
         _set_hold(client, contact_id, hold_id, "no")
-        _emit({
+        return {
             "status": "ok", "job_id": job_id, "handoff": 8, "state": "ok",
             "matched": True, "hold": "no", "journey": recorded,
-        })
-        return 0
+        }
     if not job_link:
         detail = "job has no Podbean link"
     elif not contact_link:
@@ -531,11 +546,15 @@ def cmd_verify_link(args):
         "case", "open", "--kind", "link_mismatch", "--job-id", job_id,
         "--contact-id", contact_id, "--handoff", "8", "--evidence", detail,
     ])
-    _emit({
+    return {
         "status": "held", "job_id": job_id, "handoff": 8, "state": "link_mismatch",
         "matched": False, "hold": "yes", "reason": detail, "case": case,
-    })
-    return 4
+    }
+
+def cmd_verify_link(args):
+    result = verify_link(args.job_id)
+    _emit(result)
+    return 0 if result.get("matched") is True else 4
 
 def _event_get(event, name):
     if name in event and event.get(name) not in (None, ""):
