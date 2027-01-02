@@ -31,9 +31,12 @@ the printed reason says why:
 
 The link is handed over only inside the webhook body. It is never saved in a
 contact field, never printed and never logged. The webhook address is read
-from the Convert and Flow custom value podcast_guest_invite_hook_url. When
-that custom value is missing the account has no invite workflow inbound
-webhook to hand the link to and the run stops with a plain reason.
+from the Convert and Flow custom value podcast_roundtable_invite_hook_url when
+the invitation's product is roundtable, and from the custom value
+podcast_guest_invite_hook_url for every other product. When that one custom
+value is missing, empty, still holds SET-AT-PROVISIONING or is not a web
+address, the run stops with a plain reason and never falls back to the other
+address.
 
 The public address setting is CC_PUBLIC_URL with the legacy fallback
 MC_TENANT_PUBLIC_URL (the Command Center's own public origin order). It must
@@ -67,6 +70,9 @@ V_CUSTOM_VALUES = "v3"   # custom_values.list
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 HOOK_CUSTOM_VALUE = "podcast_guest_invite_hook_url"
+ROUNDTABLE_HOOK_CUSTOM_VALUE = "podcast_roundtable_invite_hook_url"
+ROUNDTABLE_PRODUCT = "roundtable"
+PLACEHOLDER_VALUE = "SET-AT-PROVISIONING"
 VOICE_RULES_PATH = os.path.join(_SKILL_ROOT, "config", "voice-rules.json")
 PUBLIC_URL_VARS = ("CC_PUBLIC_URL", "MC_TENANT_PUBLIC_URL")
 DND_BLOCKED = ("active", "permanent")
@@ -221,7 +227,7 @@ def _open_db():
 def _job_row(conn, job_id):
     try:
         row = conn.execute(
-            "SELECT job_id, location_id, contact_id, show_name, host_name "
+            "SELECT job_id, location_id, contact_id, show_name, host_name, product "
             "FROM podcast_jobs WHERE job_id = ?", (job_id,)).fetchone()
     except sqlite3.OperationalError:
         raise InviteError("job database is missing podcast_jobs")
@@ -304,12 +310,24 @@ def _custom_value(client, name):
             return _clean(entry.get("value"))
     return ""
 
-def _invite_hook_url(client):
-    value = _custom_value(client, HOOK_CUSTOM_VALUE)
+def _hook_custom_value(product):
+    """Roundtable invitations go to workflow 09; every other product to workflow 07."""
+    if _clean(product).lower() == ROUNDTABLE_PRODUCT:
+        return ROUNDTABLE_HOOK_CUSTOM_VALUE
+    return HOOK_CUSTOM_VALUE
+
+def _invite_hook_url(client, product):
+    name = _hook_custom_value(product)
+    value = _custom_value(client, name)
     if not value:
         raise InviteError(
             "the Convert and Flow custom value %s is missing or empty; the account has no "
-            "invite workflow inbound webhook to hand the link to" % HOOK_CUSTOM_VALUE)
+            "invite workflow inbound webhook to hand the link to" % name)
+    if PLACEHOLDER_VALUE in value.upper():
+        raise InviteError(
+            "the Convert and Flow custom value %s still holds the placeholder %s; set the "
+            "real invite workflow inbound webhook address before sending"
+            % (name, PLACEHOLDER_VALUE))
     return value
 
 def _dnd_entry(settings, channel):
@@ -388,10 +406,10 @@ def _build_body(invitation, job, link):
         "deadline": deadline,
     }
 
-def _post_invitation(hook_url, body):
+def _post_invitation(hook_url, body, custom_value):
     parsed = urllib.parse.urlsplit(hook_url)
     if parsed.scheme not in ("https", "http") or not parsed.netloc:
-        raise InviteError("the Convert and Flow custom value %s is not a web address" % HOOK_CUSTOM_VALUE)
+        raise InviteError("the Convert and Flow custom value %s is not a web address" % custom_value)
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(hook_url, data=data, method="POST", headers={
         "Content-Type": "application/json",
@@ -425,7 +443,7 @@ def _deliver(action, client, invitation, job, token, base, hook_url):
         return 2
     link = base + GUEST_PATH + token
     body = _build_body(invitation, job, link)
-    _post_invitation(hook_url, body)
+    _post_invitation(hook_url, body, _hook_custom_value(invitation.get("product")))
     sent_at = _mark_sent(invitation_id)
     _emit({"action": action, "status": "sent", "invitation_id": invitation_id,
            "contact_id": contact_id, "purpose": _clean(invitation.get("purpose")),
@@ -444,7 +462,8 @@ def cmd_create(args):
     finally:
         conn.close()
     client = _make_client(job.get("location_id"))
-    hook_url = _invite_hook_url(client)
+    # invitation create takes the job's product, so the hook is chosen from it.
+    hook_url = _invite_hook_url(client, job.get("product"))
     out = _podcast_state(["invitation", "create", "--job-id", args.job_id,
                           "--contact-id", args.contact_id, "--purpose", args.purpose])
     invitation_id = _clean(out.get("invitation_id"))
@@ -467,7 +486,7 @@ def _requeue_and_deliver(action, invitation_id):
     finally:
         conn.close()
     client = _make_client(job.get("location_id"))
-    hook_url = _invite_hook_url(client)
+    hook_url = _invite_hook_url(client, invitation.get("product"))
     # The three checks run against the named invitation BEFORE a fresh token is
     # minted, so a finished invitation or a recent send changes nothing.
     refusal = _pre_send_refusal(client, invitation)

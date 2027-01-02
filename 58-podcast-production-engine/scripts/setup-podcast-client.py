@@ -1,0 +1,1700 @@
+#!/usr/bin/env python3
+# =============================================================================
+# SKILL 58 - PODCAST PRODUCTION ENGINE :: CLIENT SETUP KIT (F59)
+# -----------------------------------------------------------------------------
+# One setup path around the existing installers, driven by a private filled
+# copy of config/client-setup.blank.json.
+#
+#   setup-podcast-client.py --values <private-file>
+#       Validate the sheet locally and print the ordered preview. Changes nothing.
+#
+#   setup-podcast-client.py --values <private-file> --apply \
+#       --authorize-target <slug>:<location_id>
+#       Run the ordered path. Every change needs BOTH --apply and a separate
+#       target authority that matches the sheet AND the box's own identity.
+#
+#   setup-podcast-client.py --values <private-file> --apply \
+#       --authorize-target <slug>:<location_id> --confirm <step-id> [--note TEXT]
+#       Record that the operator finished a manual handoff after its read-back,
+#       then continue the path.
+#
+# Exit codes: 0 every required step is OK, 2 usage, 3 refused and nothing was
+# changed, 4 incomplete (a step is PENDING or FAIL).
+#
+# Call existing helpers only. This tool never messages a guest, publishes an
+# episode, switches a survey link, or pushes a snapshot. Steps that need a
+# person, a separate gate or the workflow builder are printed as manual
+# handoffs, recorded PENDING, and keep the setup incomplete until confirmed
+# after their read-back. Private step receipts live outside Git under
+# $PODCAST_SETUP_RECEIPTS_DIR (default ~/.openclaw/podcast-engine/setup-receipts)
+# in a folder named for the client slug, mode 700, files mode 600.
+# =============================================================================
+"""Client setup path for the Podcast Production Engine (SPEC F59)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_REFUSED = 3
+EXIT_INCOMPLETE = 4
+
+_SCRIPTS = Path(__file__).resolve().parent
+_ENGINE_ROOT = _SCRIPTS.parent
+_REGISTRY_PATH = _ENGINE_ROOT / "config" / "podcast-snapshot-registry.json"
+
+ROSTER_TABLE_ID_DEFAULT = "UWjpksxU2b6TjKow"
+
+MODE_PERSONAL = "personal_podcast_style"
+MODE_INTERVIEW = "interview_style_podcast"
+SHOW_MODES = (MODE_PERSONAL, MODE_INTERVIEW)
+
+IMAGE_SLOTS = ("welcome", "style_choice", "story_step", "cover_picture", "finish")
+PAIR_SOURCES = ("funnel", "site", "message", "workflow", "ad", "profile")
+MODEL_PROVIDERS = ("openrouter", "ollama", "gemini")
+
+# Podcast products that need an invite hook custom value, and which Convert and
+# Flow custom value each one reads (product, custom value name, field label).
+PRODUCTS = ("duo", "roundtable")
+HOOK_CUSTOM_VALUES = (
+    ("duo", "podcast_guest_invite_hook_url",
+     "Duo invite hook address (podcast_guest_invite_hook_url)"),
+    ("roundtable", "podcast_roundtable_invite_hook_url",
+     "Roundtable invite hook address (podcast_roundtable_invite_hook_url)"),
+    ("roundtable", "podcast_roundtable_reminder_hook_url",
+     "Roundtable reminder hook address (podcast_roundtable_reminder_hook_url)"),
+)
+PLACEHOLDER_MARK = "SET-AT-PROVISIONING"
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
+SHOW_SLUG_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,30}$")
+CHANNEL_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+LOCATION_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
+VERSION_RE = re.compile(r"^v[0-9]+(\.[0-9]+)*$")
+SNAPSHOT_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+PHONE_RE = re.compile(r"^[+0-9() .-]+$")
+
+SECRET_PATTERNS = (
+    re.compile(r"eyJ[A-Za-z0-9_-]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"Bearer [A-Za-z0-9._-]{20,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+)
+SECRET_KEYS = (
+    "password", "passwd", "secret", "client_secret", "client_id", "token",
+    "api_key", "apikey", "refresh_token", "private_key", "access_token",
+)
+
+# Same alias order as rollout_record.py / ghl_credential_gate.py (first hit wins).
+LOCATION_ALIASES = (
+    "PODCAST_CLIENT_LOCATION_ID",
+    "PODCAST_ENGINE_GHL_LOCATION_ID",
+    "GHL_LOCATION_ID",
+    "GOHIGHLEVEL_LOCATION_ID",
+    "LOCATION_ID",
+    "CONVERTANDFLOW_LOCATION_ID",
+    "CONVERTFLOW_LOCATION_ID",
+)
+
+
+class Refused(Exception):
+    """Validation or guard refusal. The message is safe to print: no values."""
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_root():
+    try:
+        return hasattr(os, "geteuid") and os.geteuid() == 0
+    except Exception:
+        return False
+
+
+# --------------------------------------------------------------------------- #
+# Sheet validation. Every message ends with "Nothing changed." so a person
+# always knows the refusal wrote nothing.
+# --------------------------------------------------------------------------- #
+PLACEHOLDERS = (
+    "tbd", "tba", "n/a", "na", "none", "unknown", "null", "placeholder",
+    "todo", "coming soon", "-", "?",
+)
+
+
+def _need_text(section, key, label):
+    value = section.get(key) if isinstance(section, dict) else None
+    if not isinstance(value, str) or value.strip() == "":
+        raise Refused("Enter the %s. Nothing changed." % label)
+    text = value.strip()
+    if text.lower() in PLACEHOLDERS:
+        raise Refused(
+            "Enter the %s: a placeholder is not a value. Nothing changed." % label
+        )
+    return text
+
+
+def _check_url(value, label):
+    if not value.lower().startswith("https://"):
+        raise Refused("Fix the %s: use an https address. Nothing changed." % label)
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise Refused("Fix the %s: use an https address. Nothing changed." % label)
+
+
+def _check_time_zone(value):
+    try:
+        from zoneinfo import ZoneInfo  # Python 3.9+
+        ZoneInfo(value)
+        return
+    except Exception:
+        pass
+    zone_path = os.path.join("/usr/share/zoneinfo", value)
+    if os.path.isfile(zone_path):
+        return
+    raise Refused(
+        "Fix the time zone: use a name such as America/New_York. Nothing changed."
+    )
+
+
+def _walk_keys_and_strings(node, path=""):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            here = "%s.%s" % (path, key) if path else str(key)
+            if str(key).strip().lower() in SECRET_KEYS:
+                raise Refused(
+                    "Remove the %s field: the sheet holds references only, never a "
+                    "secret. Nothing changed." % key
+                )
+            yield from _walk_keys_and_strings(value, here)
+    elif isinstance(node, list):
+        for index, value in enumerate(node, 1):
+            yield from _walk_keys_and_strings(value, "%s[%d]" % (path, index))
+    elif isinstance(node, str):
+        yield path, node
+
+
+def _reject_secrets(sheet):
+    for path, text in _walk_keys_and_strings(sheet):
+        for pattern in SECRET_PATTERNS:
+            if pattern.search(text):
+                raise Refused(
+                    "Remove the secret-looking value at %s: the sheet holds "
+                    "references only. Nothing changed." % path
+                )
+
+
+def _registry_snapshot(version):
+    try:
+        with open(str(_REGISTRY_PATH), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        raise Refused(
+            "The snapshot registry at config/podcast-snapshot-registry.json "
+            "cannot be read. Nothing changed."
+        )
+    if not isinstance(data, dict):
+        raise Refused(
+            "The snapshot registry at config/podcast-snapshot-registry.json "
+            "is malformed. Nothing changed."
+        )
+    current = str(data.get("current") or "").strip()
+    row = (data.get("snapshots") or {}).get(version) or {}
+    snapshot_id = str(row.get("snapshot_id") or "").strip() if isinstance(row, dict) else ""
+    return current, snapshot_id, str(row.get("status") or "").strip() if isinstance(row, dict) else ""
+
+
+def validate_sheet(sheet):
+    """Return the validated sheet or raise Refused with a safe message."""
+    if not isinstance(sheet, dict):
+        raise Refused("The values file must hold one JSON object. Nothing changed.")
+    if str(sheet.get("sheet_version") or "").strip() != "1.0":
+        raise Refused(
+            "Fix the sheet version: copy config/client-setup.blank.json again. "
+            "Nothing changed."
+        )
+    _reject_secrets(sheet)
+
+    client = sheet.get("client") or {}
+    slug = _need_text(client, "slug", "client slug")
+    if not SLUG_RE.match(slug):
+        raise Refused(
+            "Fix the client slug: lowercase letters, digits and hyphens, 2 to 41 "
+            "chars. Nothing changed."
+        )
+    email = _need_text(client, "email", "client email").lower()
+    if not EMAIL_RE.match(email):
+        raise Refused("Fix the client email: use one email address. Nothing changed.")
+    last_name = _need_text(client, "last_name", "last name")
+    time_zone = _need_text(client, "time_zone", "time zone")
+    _check_time_zone(time_zone)
+    box_slug = _need_text(client, "box_slug", "box slug")
+    if not SLUG_RE.match(box_slug):
+        raise Refused(
+            "Fix the box slug: lowercase letters, digits and hyphens, 2 to 41 "
+            "chars. Nothing changed."
+        )
+    location_id = _need_text(client, "location_id", "Convert and Flow location id")
+    if not LOCATION_RE.match(location_id):
+        raise Refused(
+            "Fix the Convert and Flow location id: 10 to 64 chars of letters, "
+            "digits, hyphen or underscore. Nothing changed."
+        )
+
+    master = sheet.get("master") or {}
+    checked_version = _need_text(master, "checked_version", "checked master version")
+    if not VERSION_RE.match(checked_version):
+        raise Refused(
+            "Fix the checked master version: use the version form such as v2. "
+            "Nothing changed."
+        )
+    checked_snapshot = _need_text(master, "checked_snapshot_id", "checked master snapshot id")
+    if not SNAPSHOT_RE.match(checked_snapshot):
+        raise Refused(
+            "Fix the checked master snapshot id: use the recorded snapshot id. "
+            "Nothing changed."
+        )
+    current, recorded_snapshot, _status = _registry_snapshot(checked_version)
+    if current != checked_version:
+        raise Refused(
+            "Fix the checked master version: the sheet names %s but the recorded "
+            "current version is %s. Nothing changed." % (checked_version, current)
+        )
+    if recorded_snapshot != checked_snapshot:
+        raise Refused(
+            "Fix the checked master snapshot id: it does not match version %s in "
+            "config/podcast-snapshot-registry.json. Nothing changed." % checked_version
+        )
+
+    shows = sheet.get("shows")
+    if not isinstance(shows, list) or len(shows) == 0:
+        raise Refused("Enter the first show. Nothing changed.")
+    if len(shows) > 2:
+        raise Refused("Fix the shows: this kit supports one or two shows. Nothing changed.")
+    seen_slugs, seen_channels, seen_modes = set(), set(), set()
+    for index, show in enumerate(shows, 1):
+        show = show if isinstance(show, dict) else {}
+        mode = _need_text(show, "mode", "show mode for show %d" % index)
+        if mode not in SHOW_MODES:
+            raise Refused(
+                "Fix the show mode for show %d: use personal_podcast_style or "
+                "interview_style_podcast. Nothing changed." % index
+            )
+        show_slug = _need_text(show, "slug", "show slug for show %d" % index)
+        if not SHOW_SLUG_RE.match(show_slug):
+            raise Refused(
+                "Fix the show slug for show %d: uppercase letters, digits and "
+                "underscores, 1 to 31 chars, starting with a letter. Nothing "
+                "changed." % index
+            )
+        channel = _need_text(show, "expected_channel", "expected channel for show %d" % index)
+        if not CHANNEL_RE.match(channel):
+            raise Refused(
+                "Fix the expected channel for show %d: 6 to 64 chars of letters, "
+                "digits, hyphen or underscore. Nothing changed." % index
+            )
+        _need_text(show, "host_voice_reference", "saved host voice for show %d" % index)
+        if show_slug in seen_slugs:
+            raise Refused("Fix the show slugs: two shows cannot share a slug. Nothing changed.")
+        if channel in seen_channels:
+            raise Refused(
+                "Fix the expected channels: two shows must never share a channel. "
+                "Nothing changed."
+            )
+        if mode in seen_modes:
+            raise Refused(
+                "Fix the show modes: one personal show and one interview show at "
+                "most. Nothing changed."
+            )
+        seen_slugs.add(show_slug)
+        seen_channels.add(channel)
+        seen_modes.add(mode)
+    if len(shows) == 2 and set(seen_modes) != set(SHOW_MODES):
+        raise Refused(
+            "Fix the show modes: two shows must be one personal_podcast_style and "
+            "one interview_style_podcast. Nothing changed."
+        )
+
+    products = sheet.get("products")
+    if not isinstance(products, dict):
+        raise Refused(
+            "Enter the products section: copy config/client-setup.blank.json again. "
+            "Nothing changed."
+        )
+    for product in PRODUCTS:
+        entry = products.get(product)
+        if not isinstance(entry, dict):
+            raise Refused(
+                "Enter the products.%s object: copy config/client-setup.blank.json "
+                "again. Nothing changed." % product
+            )
+        if not isinstance(entry.get("used"), bool):
+            raise Refused(
+                "Fix the products.%s.used value: use true or false. Nothing changed."
+                % product
+            )
+    hook_urls = []
+    for product, name, label in HOOK_CUSTOM_VALUES:
+        entry = products[product]
+        if not entry["used"]:
+            continue
+        value = _need_text(entry, name, label)
+        if PLACEHOLDER_MARK in value.upper():
+            raise Refused(
+                "Fix the %s: replace %s with the client's real workflow webhook "
+                "address. Nothing changed." % (label, PLACEHOLDER_MARK)
+            )
+        _check_url(value, label)
+        hook_urls.append(value)
+    if len(set(hook_urls)) != len(hook_urls):
+        raise Refused(
+            "Fix the invite hook addresses: each used address must come from a "
+            "different workflow. Nothing changed."
+        )
+
+    routes = sheet.get("public_routes") or {}
+    urls = []
+    for key, label in (
+        ("dashboard_url", "dashboard address"),
+        ("hooks_url", "hooks address"),
+        ("guest_base_url", "guest page address"),
+    ):
+        value = _need_text(routes, key, label)
+        _check_url(value, label)
+        urls.append(value)
+    if len(set(urls)) != len(urls):
+        raise Refused(
+            "Fix the public routes: the dashboard, hooks and guest page addresses "
+            "must be different. Nothing changed."
+        )
+
+    folder = sheet.get("private_recording_folder") or {}
+    _need_text(folder, "folder_reference", "private recording folder reference")
+    _need_text(folder, "account_reference", "private recording account reference")
+
+    models = sheet.get("models") or {}
+    writing = _need_text(models, "writing", "writing model")
+    judge = _need_text(models, "judge", "judge model")
+    for value, label in ((writing, "writing model"), (judge, "judge model")):
+        if "/" not in value or value.split("/", 1)[0] not in MODEL_PROVIDERS or value.endswith("/"):
+            raise Refused(
+                "Fix the %s: use a provider-qualified id such as "
+                "openrouter/vendor/model, ollama/model:cloud or gemini/model. "
+                "Nothing changed." % label
+            )
+    if writing.strip().lower() == judge.strip().lower():
+        raise Refused(
+            "Fix the models: the writing model and the judge model must be "
+            "different. Nothing changed."
+        )
+
+    brand = sheet.get("brand") or {}
+    _need_text(brand, "legal_name", "legal name")
+    help_phone = _need_text(brand, "help_phone", "help phone")
+    digits = re.sub(r"[^0-9]", "", help_phone)
+    if not PHONE_RE.match(help_phone) or len(digits) < 7:
+        raise Refused(
+            "Fix the help phone: use digits, spaces, hyphens or a leading plus, "
+            "at least 7 digits. Nothing changed."
+        )
+    images = brand.get("images")
+    if not isinstance(images, list) or len(images) == 0:
+        raise Refused("Enter the first brand image. Nothing changed.")
+    slots_seen = set()
+    for index, image in enumerate(images, 1):
+        image = image if isinstance(image, dict) else {}
+        slot = _need_text(image, "slot", "brand image %d slot" % index)
+        if slot not in IMAGE_SLOTS:
+            raise Refused(
+                "Fix the brand image %d slot: use welcome, style_choice, "
+                "story_step, cover_picture or finish. Nothing changed." % index
+            )
+        image_file = _need_text(image, "file", "brand image %d file" % index)
+        if not image_file.lower().endswith((".jpg", ".jpeg", ".png")):
+            raise Refused(
+                "Fix the brand image %d file: use a JPG or PNG file. Nothing changed."
+                % index
+            )
+        _need_text(image, "alt_text", "brand image %d alt text" % index)
+        slots_seen.add(slot)
+    missing_slots = [slot for slot in IMAGE_SLOTS if slot not in slots_seen]
+    if missing_slots:
+        raise Refused(
+            "Enter a brand image for each step: missing %s. Nothing changed."
+            % ", ".join(missing_slots)
+        )
+
+    sender = sheet.get("sender") or {}
+    _need_text(sender, "sender_name", "sender name")
+    _need_text(sender, "sign_off", "sign-off")
+
+    facebook = sheet.get("facebook") or {}
+    for key, label in (
+        ("page", "Facebook page"),
+        ("ad_account", "Facebook ad account"),
+        ("lead_form", "Facebook lead form"),
+        ("audience", "Facebook audience"),
+        ("pixel", "Facebook pixel"),
+    ):
+        _need_text(facebook, key, label)
+
+    references = sheet.get("credential_references")
+    if not isinstance(references, list) or len(references) == 0:
+        raise Refused("Enter the first credential reference. Nothing changed.")
+    for index, entry in enumerate(references, 1):
+        entry = entry if isinstance(entry, dict) else {}
+        _need_text(entry, "name", "credential reference name for entry %d" % index)
+        _need_text(entry, "reference", "credential reference for entry %d" % index)
+
+    alarm = sheet.get("alarm") or {}
+    _need_text(alarm, "enrollment", "alarm enrollment reference")
+
+    links = sheet.get("survey_links") or {}
+    inventory = links.get("no_old_links_inventory") or {}
+    verified = isinstance(inventory, dict) and inventory.get("verified") is True
+    if verified:
+        _need_text(inventory, "verified_by", "no-old-links verifier name")
+        _need_text(inventory, "verified_at", "no-old-links verified time")
+    pairs = links.get("pairs")
+    pairs = pairs if isinstance(pairs, list) else []
+    if not verified and len(pairs) == 0:
+        raise Refused(
+            "Enter the survey link pairs, or set the verified no-old-links "
+            "inventory for a fresh install. Nothing changed."
+        )
+    for index, pair in enumerate(pairs, 1):
+        pair = pair if isinstance(pair, dict) else {}
+        source = _need_text(pair, "source", "source for survey link pair %d" % index).lower()
+        if source not in PAIR_SOURCES:
+            raise Refused(
+                "Fix the source for survey link pair %d: use funnel, site, "
+                "message, workflow, ad or profile. Nothing changed." % index
+            )
+        _need_text(pair, "where", "location for survey link pair %d" % index)
+        old_link = _need_text(pair, "old_link", "old link for survey link pair %d" % index)
+        new_link = _need_text(pair, "new_link", "new link for survey link pair %d" % index)
+        _check_url(old_link, "old link for survey link pair %d" % index)
+        _check_url(new_link, "new link for survey link pair %d" % index)
+        if old_link == new_link:
+            raise Refused(
+                "Fix survey link pair %d: the old link and the new link must be "
+                "different. Nothing changed." % index
+            )
+        _need_text(pair, "undo", "undo for survey link pair %d" % index)
+
+    return sheet
+
+
+# --------------------------------------------------------------------------- #
+# Box identity and the complete publish roster (read only)
+# --------------------------------------------------------------------------- #
+class RosterError(Exception):
+    pass
+
+
+def _config_root():
+    for env in ("OPENCLAW_ROOT", "OC_CONFIG"):
+        value = os.environ.get(env, "").strip()
+        if value:
+            return os.path.expanduser(value)
+    if os.path.isdir("/data/.openclaw"):
+        return "/data/.openclaw"
+    return os.path.expanduser("~/.openclaw")
+
+
+def _box_slug():
+    env = os.environ.get("PODCAST_CLIENT_SLUG", "").strip()
+    if env:
+        return env
+    path = os.path.join(_config_root(), "openclaw.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    routes = (((data.get("plugins") or {}).get("entries") or {}).get("webhooks") or {}).get("config") or {}
+    routes = routes.get("routes") or {}
+    if not isinstance(routes, dict):
+        return ""
+    slugs = sorted(
+        rid[len("podcast-intake-"):]
+        for rid in routes
+        if isinstance(rid, str)
+        and rid.startswith("podcast-intake-")
+        and len(rid) > len("podcast-intake-")
+    )
+    return slugs[0] if len(slugs) == 1 else ""
+
+
+def _box_location():
+    for name in LOCATION_ALIASES:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _roster_rows():
+    """Every row of podcast_publish_roster, paged to the end. Fail closed: a
+    missing next cursor or a non-200 is an error, never an empty list."""
+    base = os.environ.get("N8N_API_URL", "").strip().rstrip("/")
+    key = os.environ.get("N8N_API_KEY", "").strip()
+    table = os.environ.get("PODCAST_ROSTER_TABLE_ID", "").strip() or ROSTER_TABLE_ID_DEFAULT
+    if not base or not key:
+        raise RosterError("N8N_API_URL and N8N_API_KEY are required for the roster check")
+    rows, cursor, pages = [], "", 0
+    while True:
+        pages += 1
+        if pages > 200:
+            raise RosterError("roster paging did not end (over 200 pages)")
+        url = "%s/api/v1/data-tables/%s/rows" % (base, table)
+        if cursor:
+            url += "?cursor=" + urllib.parse.quote(cursor, safe="")
+        request = urllib.request.Request(url, headers={"X-N8N-API-KEY": key})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if response.status != 200:
+                    raise RosterError("roster read returned HTTP %d" % response.status)
+                payload = json.loads(response.read().decode("utf-8"))
+        except RosterError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - keep the message free of headers
+            code = getattr(exc, "code", "")
+            raise RosterError(
+                "roster read failed (%s%s)"
+                % (type(exc).__name__, (" HTTP %s" % code) if code else "")
+            )
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise RosterError("roster read returned no data list")
+        rows.extend(row for row in payload["data"] if isinstance(row, dict))
+        cursor = str(payload.get("nextCursor") or "")
+        if not cursor:
+            break
+    if not rows:
+        raise RosterError("the roster is empty")
+    return rows
+
+
+def _id_pair(row):
+    return (
+        str(row.get("email") or "").strip().lower(),
+        str(row.get("last_name") or "").strip().lower(),
+    )
+
+
+def _channel_of(row):
+    return str(row.get("podbean_channel_id") or "").strip()
+
+
+def _partial_rows(rows):
+    return any(
+        not str(row.get("email") or "").strip()
+        or not str(row.get("last_name") or "").strip()
+        or not _channel_of(row)
+        for row in rows
+    )
+
+
+def _preflight_problems(rows, values):
+    """Before provisioning: the proposed channels must be free or already bound
+    to this one client identity, with exactly one claim per channel."""
+    problems = []
+    if _partial_rows(rows):
+        problems.append("the roster is partial: a row is missing its email, last name or channel")
+        return problems
+    identity = (values["client"]["email"].lower(), values["client"]["last_name"].lower())
+    own = [row for row in rows if _id_pair(row) == identity]
+    claims = {}
+    for row in rows:
+        claims.setdefault(_channel_of(row), []).append(row)
+    sheet_channels = {show["expected_channel"].strip() for show in values["shows"]}
+    for index, show in enumerate(values["shows"], 1):
+        channel = show["expected_channel"].strip()
+        found = claims.get(channel, [])
+        if len(found) > 1:
+            problems.append(
+                "show %d's channel is claimed by %d roster rows" % (index, len(found))
+            )
+        elif len(found) == 1:
+            if _id_pair(found[0]) != identity:
+                problems.append(
+                    "show %d's channel is already claimed by another client in the roster"
+                    % index
+                )
+            elif str(found[0].get("good_standing") or "").strip() != "YES":
+                problems.append("the roster row for show %d is not in good standing" % index)
+    for row in own:
+        if _channel_of(row) not in sheet_channels:
+            problems.append("a roster row for this client names a channel that is not in the sheet")
+    return problems
+
+
+def _readback_problems(rows, values):
+    """After provisioning: one good-standing row per show for this client and
+    exactly one claim on every channel across all rows."""
+    problems = list(_preflight_problems(rows, values))
+    identity = (values["client"]["email"].lower(), values["client"]["last_name"].lower())
+    own = [row for row in rows if _id_pair(row) == identity]
+    if len(own) != len(values["shows"]):
+        problems.append(
+            "the roster holds %d rows for this client, expected %d"
+            % (len(own), len(values["shows"]))
+        )
+    for index, show in enumerate(values["shows"], 1):
+        channel = show["expected_channel"].strip()
+        mine = [row for row in own if _channel_of(row) == channel]
+        if len(mine) != 1:
+            problems.append(
+                "show %d has %d roster rows for this client, expected 1" % (index, len(mine))
+            )
+        elif str(mine[0].get("good_standing") or "").strip() != "YES":
+            problems.append("the roster row for show %d is not in good standing" % index)
+    return problems
+
+
+# --------------------------------------------------------------------------- #
+# Private receipts
+# --------------------------------------------------------------------------- #
+def _receipts_root(arg):
+    base = (
+        arg
+        or os.environ.get("PODCAST_SETUP_RECEIPTS_DIR", "").strip()
+        or os.path.expanduser("~/.openclaw/podcast-engine/setup-receipts")
+    )
+    return os.path.abspath(os.path.expanduser(base))
+
+
+def _receipts_dir(root, slug):
+    return os.path.join(root, slug)
+
+
+def _private_write(folder, filename, text):
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix="." + filename + ".", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o600)
+    target = os.path.join(folder, filename)
+    os.replace(tmp, target)
+    return target
+
+
+def _read_receipt(folder, step_id):
+    path = os.path.join(folder, step_id + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_receipt(folder, step_id, record):
+    record = dict(record)
+    record["step"] = step_id
+    record["at"] = _now_iso()
+    _private_write(folder, step_id + ".json", json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
+# --------------------------------------------------------------------------- #
+# Running existing helpers (no shell; output kept private)
+# --------------------------------------------------------------------------- #
+def _run(cmd, timeout_seconds):
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout_seconds,
+        )
+        return proc.returncode, proc.stdout or ""
+    except FileNotFoundError:
+        return 127, "helper not found: %s" % cmd[0]
+    except subprocess.TimeoutExpired:
+        return 124, "helper timed out after %d seconds" % timeout_seconds
+    except OSError as exc:
+        return 126, "helper could not start: %s" % type(exc).__name__
+
+
+def _helper(name):
+    return os.path.join(str(_SCRIPTS), name)
+
+
+def _missing_helper(name):
+    if os.path.isfile(_helper(name)):
+        return ""
+    return "helper %s is not present in this build" % name
+
+
+def _save_output(folder, step_id, text):
+    _private_write(folder, step_id + ".output.txt", text or "")
+
+
+# --------------------------------------------------------------------------- #
+# Step handlers
+# --------------------------------------------------------------------------- #
+def _run_preflight_roster(ctx):
+    try:
+        rows = _roster_rows()
+    except RosterError as exc:
+        return "FAIL", str(exc)
+    problems = _preflight_problems(rows, ctx["values"])
+    if problems:
+        return "FAIL", "; ".join(problems)
+    return "OK", "roster preflight passed over %d rows; no duplicate or conflicting claim" % len(rows)
+
+
+def _run_provision(ctx):
+    values = ctx["values"]
+    folder = ctx["receipts"]
+    # Compare actual state first: if the roster already matches the sheet, the
+    # provision is done and is never repeated.
+    try:
+        rows = _roster_rows()
+        if not _readback_problems(rows, values):
+            return "OK", "roster already matches the sheet; provision skipped"
+    except RosterError:
+        pass
+    if _read_receipt(folder, "provision.started"):
+        return (
+            "PENDING",
+            "a provision was already started in an earlier run; confirm whether its "
+            "snapshot request was accepted before any retry",
+        )
+    missing = _missing_helper("provision-podcast-client.sh")
+    if missing:
+        return "FAIL", missing
+    cmd = ctx["provision_cmd"]
+    # Mark the start BEFORE the helper runs so a crash can never cause a second
+    # snapshot push on retry.
+    _write_receipt(folder, "provision.started", {"status": "STARTED", "command": cmd})
+    rc, out = _run(cmd, 3600)
+    _save_output(folder, "provision", out)
+    if rc != 0:
+        return "FAIL", "provision-podcast-client.sh exited %d; read the private receipt output" % rc
+    try:
+        rows = _roster_rows()
+    except RosterError as exc:
+        return "FAIL", "provisioner exited 0 but the roster read-back failed: %s" % exc
+    problems = _readback_problems(rows, values)
+    if problems:
+        return "FAIL", "provisioner exited 0 but the roster read-back found: " + "; ".join(problems)
+    return "OK", "provisioner exited 0 and the roster read-back shows one good-standing row per show"
+
+
+def _run_department(ctx):
+    slug = ctx["values"]["client"]["slug"]
+    folder = ctx["receipts"]
+    missing = _missing_helper("install-podcast-department.sh")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["bash", _helper("install-podcast-department.sh"), "--verify", "--client-slug", slug], 600)
+    _save_output(folder, "department", out)
+    if rc == 0:
+        return "OK", "department agent already materialized; --verify passed and install skipped"
+    rc, out = _run(
+        ["bash", _helper("install-podcast-department.sh"), "--client-slug", slug, "--prime-session"],
+        1800,
+    )
+    _save_output(folder, "department", out)
+    if rc != 0:
+        return "FAIL", "install-podcast-department.sh exited %d" % rc
+    rc, verify_out = _run(
+        ["bash", _helper("install-podcast-department.sh"), "--verify", "--client-slug", slug], 600
+    )
+    _save_output(folder, "department", verify_out)
+    if rc != 0:
+        return "FAIL", "install-podcast-department.sh exited 0 but its --verify check failed"
+    return "OK", "department agent materialized and --verify passed"
+
+
+def _run_hook(ctx):
+    slug = ctx["values"]["client"]["slug"]
+    folder = ctx["receipts"]
+    missing = _missing_helper("register-podcast-hook.sh")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["bash", _helper("register-podcast-hook.sh"), "--verify", "--client-slug", slug], 600)
+    _save_output(folder, "hook", out)
+    if rc == 0:
+        return "OK", "intake route already registered; --verify passed and registration skipped"
+    rc, out = _run(["bash", _helper("register-podcast-hook.sh"), "--client-slug", slug], 1800)
+    _save_output(folder, "hook", out)
+    if rc != 0:
+        return "FAIL", "register-podcast-hook.sh exited %d" % rc
+    rc, verify_out = _run(
+        ["bash", _helper("register-podcast-hook.sh"), "--verify", "--client-slug", slug], 600
+    )
+    _save_output(folder, "hook", verify_out)
+    if rc != 0:
+        return "FAIL", "register-podcast-hook.sh exited 0 but its --verify check failed"
+    return "OK", "intake route and gateway hook mapping registered and --verify passed"
+
+
+def _run_activation_health(ctx):
+    slug = ctx["values"]["client"]["slug"]
+    folder = ctx["receipts"]
+    missing = _missing_helper("guard-activation-health.py")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(
+        ["python3", _helper("guard-activation-health.py"), "--client-slug", slug, "--json"], 600
+    )
+    _save_output(folder, "activation_health", out)
+    if rc != 0:
+        return "FAIL", "guard-activation-health.py exited %d; read the private receipt output" % rc
+    return "OK", "activation health passed for all four layers"
+
+
+# --------------------------------------------------------------------------- #
+# Convert and Flow custom values for the invite hooks (after the snapshot)
+# --------------------------------------------------------------------------- #
+GHL_BASE = "https://services.leadconnectorhq.com"
+GHL_CUSTOM_VALUES_VERSION = "v3"  # same custom values rail guest_invite.py reads
+GHL_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+class GhlError(Exception):
+    """A Convert and Flow custom value call could not finish. Safe to print."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+class _GhlCustomValues:
+    def __init__(self, location_id, pit):
+        self.location_id = location_id
+        self._pit = pit
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def request(self, method, path, body=None):
+        headers = {
+            "Authorization": "Bearer " + self._pit,
+            "Version": GHL_CUSTOM_VALUES_VERSION,
+            "Accept": "application/json",
+            "User-Agent": GHL_UA,
+        }
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(GHL_BASE + path, data=data, headers=headers, method=method)
+        try:
+            with self._opener.open(req, timeout=30) as response:
+                raw = response.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.read()
+            except Exception:
+                pass
+            raise GhlError(
+                "Convert and Flow custom values %s failed (HTTP %s)" % (method, exc.code)
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise GhlError(
+                "Convert and Flow custom values request failed: %s" % type(exc).__name__
+            )
+
+
+def _ghl_custom_values_client(location_id):
+    """Location token resolution and isolation checks, same as guest_invite.py."""
+    location_id = str(location_id or "").strip()
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    try:
+        from caf.field_layer.resolver import resolve_credentials
+    except Exception:
+        raise GhlError(
+            "caf.field_layer.resolver is missing from this build, so the Convert and "
+            "Flow custom values cannot be set"
+        )
+    resolution = resolve_credentials(payload_location_id=location_id, run_sweep=False)
+    if resolution.payload_location_mismatch:
+        raise GhlError(
+            "Convert and Flow location isolation refusal: the sheet location differs "
+            "from the resolved location"
+        )
+    if not resolution.pit_found or not resolution.prefix_ok:
+        raise GhlError("Convert and Flow Location token not resolved")
+    resolved_location = str(resolution.location_id or "").strip()
+    if resolved_location != location_id:
+        raise GhlError(
+            "Convert and Flow location isolation refusal: the sheet location differs "
+            "from the resolved location"
+        )
+    return _GhlCustomValues(resolved_location, resolution.pit())
+
+
+def _custom_value_entries(client):
+    payload = client.request("GET", "/locations/%s/customValues" % client.location_id)
+    entries = payload.get("customValues") if isinstance(payload, dict) else payload
+    if entries is None and isinstance(payload, dict):
+        entries = payload.get("customValue")
+    if isinstance(entries, dict):
+        entries = entries.get("customValues") or entries.get("customValue") or []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _custom_values_by_name(client):
+    found = {}
+    for entry in _custom_value_entries(client):
+        name = str(entry.get("name") or "").strip()
+        if name and name not in found:
+            found[name] = entry
+    return found
+
+
+def _write_custom_value(client, name, value, entry):
+    entry_id = str(entry.get("id") or "").strip() if entry else ""
+    if entry_id:
+        client.request(
+            "PUT",
+            "/locations/%s/customValues/%s" % (client.location_id, entry_id),
+            {"name": name, "value": value},
+        )
+    else:
+        client.request(
+            "POST",
+            "/locations/%s/customValues" % client.location_id,
+            {"name": name, "value": value},
+        )
+
+
+def _run_invite_hooks(ctx):
+    """Set and read back each invite hook custom value a used product needs."""
+    products = ctx["values"]["products"]
+    plan = [
+        (name, str(products[product][name]).strip())
+        for product, name, _label in HOOK_CUSTOM_VALUES
+        if products[product]["used"]
+    ]
+    off = [product for product in PRODUCTS if not products[product]["used"]]
+    off_note = "off: " + ", ".join(off) if off else ""
+    if not plan:
+        return "OK", "no product the client uses needs an invite hook; " + off_note
+    try:
+        client = _ghl_custom_values_client(ctx["values"]["client"]["location_id"])
+        current = _custom_values_by_name(client)
+        set_names, skipped = [], []
+        for name, address in plan:
+            if str((current.get(name) or {}).get("value") or "").strip() == address:
+                skipped.append(name)
+                continue
+            _write_custom_value(client, name, address, current.get(name))
+            set_names.append(name)
+        readback = _custom_values_by_name(client)
+    except GhlError as exc:
+        return "FAIL", str(exc)
+    problems = []
+    for name, address in plan:
+        value = str((readback.get(name) or {}).get("value") or "").strip()
+        if not value:
+            problems.append("%s reads back missing" % name)
+        elif PLACEHOLDER_MARK in value.upper():
+            problems.append("%s reads back the placeholder %s" % (name, PLACEHOLDER_MARK))
+        elif value != address:
+            problems.append("%s reads back a different address" % name)
+    if problems:
+        return "FAIL", "; ".join(problems) + "; the setup stays incomplete"
+    parts = []
+    if set_names:
+        parts.append("set and read back " + ", ".join(set_names))
+    if skipped:
+        parts.append("already matched and read back " + ", ".join(skipped))
+    if off_note:
+        parts.append(off_note)
+    return "OK", "; ".join(parts)
+
+
+# --check prints one line per tier: "content: SET (<provider>/<model>)".
+_MODEL_SET_LINE = re.compile(r"^(content|qc_judge): SET \((.+)\)$")
+# The shipped registry names the Ollama lane "ollama-cloud" while the sheet
+# uses its choice prefix "ollama"; compare both sides on the choice form.
+_MODEL_LANE_ALIASES = {"ollama-cloud": "ollama", "google": "gemini"}
+
+
+def _model_choice_key(value):
+    text = str(value or "").strip()
+    head, sep, tail = text.partition("/")
+    if not sep:
+        return text.lower()
+    return "%s/%s" % (_MODEL_LANE_ALIASES.get(head.lower(), head.lower()), tail)
+
+
+def _model_set_ids(output):
+    ids = {}
+    for line in (output or "").splitlines():
+        match = _MODEL_SET_LINE.match(line.strip())
+        if match:
+            ids[match.group(1)] = match.group(2).strip()
+    return ids
+
+
+def _run_models(ctx):
+    models = ctx["values"]["models"]
+    writing = models["writing"].strip()
+    judge = models["judge"].strip()
+    folder = ctx["receipts"]
+    missing = _missing_helper("set-podcast-models.py")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["python3", _helper("set-podcast-models.py"), "--check"], 300)
+    _save_output(folder, "models", out)
+    if rc == 0:
+        ids = _model_set_ids(out)
+        if (
+            _model_choice_key(ids.get("content", "")) == _model_choice_key(writing)
+            and _model_choice_key(ids.get("qc_judge", "")) == _model_choice_key(judge)
+        ):
+            return "OK", "writing model and judge model already SET to the sheet choices; set skipped"
+    elif rc != 5:
+        return "FAIL", "set-podcast-models.py --check exited %d" % rc
+    rc, out = _run(
+        [
+            "python3",
+            _helper("set-podcast-models.py"),
+            "--content",
+            writing,
+            "--judge",
+            judge,
+        ],
+        300,
+    )
+    _save_output(folder, "models", out)
+    if rc != 0:
+        return "FAIL", "set-podcast-models.py exited %d" % rc
+    rc, check_out = _run(["python3", _helper("set-podcast-models.py"), "--check"], 300)
+    _save_output(folder, "models", check_out)
+    if rc != 0:
+        return "FAIL", "set-podcast-models.py exited 0 but --check did not report both tiers SET"
+    ids = _model_set_ids(check_out)
+    if (
+        _model_choice_key(ids.get("content", "")) != _model_choice_key(writing)
+        or _model_choice_key(ids.get("qc_judge", "")) != _model_choice_key(judge)
+    ):
+        return "FAIL", "set-podcast-models.py --check did not echo the sheet model choices"
+    return "OK", "writing model and judge model SET to the sheet choices and --check echoed them"
+
+
+def _run_fb_inspect(ctx):
+    location = ctx["values"]["client"]["location_id"]
+    folder = ctx["receipts"]
+    missing = _missing_helper("activate-podcast-fb-workflows.py")
+    if missing:
+        return "FAIL", missing
+    # No --execute and no --fb-* values: read-only report only.
+    rc, out = _run(
+        ["python3", _helper("activate-podcast-fb-workflows.py"), "--location", location], 600
+    )
+    _save_output(folder, "fb_inspect", out)
+    if rc != 0:
+        return "FAIL", "activate-podcast-fb-workflows.py exited %d (read-only report)" % rc
+    return "OK", "read-only Facebook workflow report recorded privately; no write flag passed"
+
+
+def _run_journey_sweep(ctx):
+    missing = _missing_helper("journey.py")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["python3", _helper("journey.py"), "sweep"], 900)
+    _save_output(ctx["receipts"], "journey_sweep", out)
+    if rc != 0:
+        return "FAIL", "journey.py sweep exited %d" % rc
+    return "OK", "journey sweep completed"
+
+
+def _monitor_status_path():
+    db_env = os.environ.get("PODCAST_DB_PATH", "").strip()
+    db = db_env if db_env else os.path.join(
+        os.path.expanduser("~"), ".openclaw", "podcast-engine", "podcast-engine.db"
+    )
+    return os.path.join(os.path.dirname(os.path.abspath(db)), "monitor-status.json")
+
+
+def _run_monitor_run(ctx):
+    missing = _missing_helper("podcast_monitor.py")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["python3", _helper("podcast_monitor.py"), "run"], 900)
+    _save_output(ctx["receipts"], "monitor_run", out)
+    if rc != 0:
+        return "FAIL", "podcast_monitor.py run exited %d" % rc
+    if not os.path.isfile(_monitor_status_path()):
+        return "FAIL", "podcast_monitor.py exited 0 but monitor-status.json is not beside the job database"
+    return "OK", "monitor run completed and monitor-status.json is beside the job database"
+
+
+def _run_rollout_record(ctx):
+    missing = _missing_helper("rollout_record.py")
+    if missing:
+        return "FAIL", missing
+    rc, out = _run(["python3", _helper("rollout_record.py")], 900)
+    _save_output(ctx["receipts"], "rollout_record", out)
+    if rc != 0:
+        return "FAIL", "rollout_record.py exited %d; read the private receipt output" % rc
+    return "OK", "rollout record written beside the job database and saved privately"
+
+
+def _provision_ledger_note(values):
+    ledger_dir = os.environ.get("PODCAST_LEDGER_DIR", "").strip() or "/tmp/podcast-provision"
+    path = os.path.join(ledger_dir, values["client"]["slug"] + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return "provisioner ledger not found at %s" % path
+    steps = data.get("steps") if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        return "provisioner ledger has no steps list"
+    snapshot = [s for s in steps if isinstance(s, dict) and s.get("step") == "snapshot"]
+    if not snapshot:
+        return "provisioner ledger has no snapshot step"
+    last = snapshot[-1]
+    return "provisioner snapshot step: %s - %s" % (
+        last.get("status") or "unknown",
+        last.get("detail") or "",
+    )
+
+
+def _snapshot_detail(ctx):
+    return _provision_ledger_note(ctx["values"])
+
+
+# --------------------------------------------------------------------------- #
+# The ordered setup path. Order follows F59 card steps 5 to 10.
+# --------------------------------------------------------------------------- #
+def build_steps(values):
+    slug = values["client"]["slug"]
+    email = values["client"]["email"].strip().lower()
+    time_zone = values["client"]["time_zone"].strip()
+    location = values["client"]["location_id"].strip()
+    show_args = []
+    for show in values["shows"]:
+        show_args.extend(["--show", "%s:%s" % (show["slug"].strip(), show["expected_channel"].strip())])
+    provision_cmd = [
+        "bash",
+        _helper("provision-podcast-client.sh"),
+        slug,
+        email,
+        time_zone,
+        "--location-id",
+        location,
+    ] + show_args
+
+    steps = [
+        {
+            "id": "releases",
+            "kind": "manual",
+            "title": "Update the box and Command Center to the checked releases",
+            "does": (
+                "On the authorized target box (the first trial install runs on Trevor's "
+                "own Mac, never a client box), record the existing skill and Command "
+                "Center versions and the private settings, then run the normal updaters: "
+                "the repo-root update-skills.sh for the box, and "
+                "32-command-center-setup/scripts/run-full-install.sh --update-only for "
+                "the Command Center."
+            ),
+            "readback": (
+                "Read back the installed Skill 58 version and the Command Center version "
+                "against the checked releases; confirm the recorded private settings match."
+            ),
+            "undo": "Restore the versions from the private pre-update record.",
+        },
+        {
+            "id": "preflight_roster",
+            "kind": "auto",
+            "title": "Check the proposed channel assignments before provisioning",
+            "does": (
+                "Read the complete publish roster (all rows, all pages) and refuse a "
+                "missing, partial, duplicated or other-client claim on any expected channel."
+            ),
+            "readback": "One claim per expected channel, owned by this one client identity, or free.",
+            "undo": "Read only; nothing to undo.",
+            "run": _run_preflight_roster,
+        },
+        {
+            "id": "provision",
+            "kind": "auto",
+            "title": "Run the existing provisioner with explicit values",
+            "does": (
+                "Runs provision-podcast-client.sh with the explicit slug, email, time "
+                "zone, --location-id and one --show per show, then reads the roster back. "
+                "A provision that was already started is never run twice."
+            ),
+            "command": provision_cmd,
+            "readback": (
+                "Roster read-back: one good-standing row per show for this client, "
+                "exactly one claim on each channel across all rows."
+            ),
+            "undo": "scripts/revoke-podcast-client.sh for this client; a snapshot push has no automatic recall.",
+            "run": _run_provision,
+        },
+        {
+            "id": "snapshot_readback",
+            "kind": "manual",
+            "title": "Confirm the actual snapshot import, settings and workflow states",
+            "does": (
+                "A snapshot request is not completion. Confirm the imported revision in the "
+                "destination location matches the checked master, compare settings, "
+                "workflow states and duplicates. If the provisioner recorded the snapshot "
+                "step PENDING, a manual import is needed: first verify that no request is "
+                "pending, then import once and never push twice."
+            ),
+            "readback": (
+                "Private evidence recorded: snapshot revision, workflow states (07 and 09 "
+                "to 11 in Draft; 01, 01a, 02, 02a, 03, 04 and 06 as in the checked master), "
+                "duplicates list empty, settings compared with the approved list. Read-only "
+                "tools: python3 58-podcast-production-engine/scripts/rollout_record.py and "
+                "python3 58-podcast-production-engine/scripts/verify-podcast-ghl-workflows.py."
+            ),
+            "undo": "Restore the prior snapshot revision from the private record; verify before releasing.",
+            "detail": _snapshot_detail,
+        },
+        {
+            "id": "invite_hooks",
+            "kind": "auto",
+            "title": "Set and read back the three invite hook custom values",
+            "does": (
+                "After the snapshot is installed, for each product the client uses, set "
+                "the Convert and Flow custom value the engine reads from the sheet "
+                "address and read it back: duo uses podcast_guest_invite_hook_url (the "
+                "inbound webhook address of this client's workflow 07, 07-Guest "
+                "Interview Invite); roundtable uses podcast_roundtable_invite_hook_url "
+                "(workflow 09, 09-Roundtable Invite) and "
+                "podcast_roundtable_reminder_hook_url (workflow 10, 10-Roundtable "
+                "Reminder). A value that already matches the sheet is read back and not "
+                "written again. A product the client does not use is reported off and "
+                "left alone."
+            ),
+            "readback": (
+                "Every custom value for a used product reads back exactly the sheet "
+                "address and none reads back missing or still holding "
+                "SET-AT-PROVISIONING; each unused product is reported off."
+            ),
+            "undo": (
+                "Set each changed custom value back to the prior value recorded "
+                "privately before this step, or clear it in Convert and Flow."
+            ),
+            "run": _run_invite_hooks,
+        },
+        {
+            "id": "department",
+            "kind": "auto",
+            "title": "Materialize the podcast department agent",
+            "does": "install-podcast-department.sh --client-slug <slug> --prime-session, then its --verify check.",
+            "readback": "install-podcast-department.sh --verify --client-slug <slug> exits 0.",
+            "undo": "Revoke the agent entry and workspace with the department rollback.",
+            "run": _run_department,
+        },
+        {
+            "id": "hook",
+            "kind": "auto",
+            "title": "Register the intake route and gateway hook mapping",
+            "does": "register-podcast-hook.sh --client-slug <slug>, then its --verify check.",
+            "readback": "register-podcast-hook.sh --verify --client-slug <slug> exits 0.",
+            "undo": "Revoke the route and hook mapping with scripts/revoke-podcast-client.sh.",
+            "run": _run_hook,
+        },
+        {
+            "id": "activation_health",
+            "kind": "auto",
+            "title": "Check all four activation layers",
+            "does": "python3 guard-activation-health.py --client-slug <slug> --json.",
+            "readback": "Exit 0 with every layer present in the JSON.",
+            "undo": "Read only; nothing to undo.",
+            "run": _run_activation_health,
+        },
+        {
+            "id": "trial_receipt",
+            "kind": "manual",
+            "title": "Prove the wiring in the authorized trial",
+            "does": (
+                "In the authorized trial (Trevor's own Mac first): confirm all four layers, "
+                "that the running gateway loaded the route, that the podcast_intake_webhook_url "
+                "custom value exactly matches the box route, that authentication is present "
+                "on both ends, and that one matching intake receipt exists. Never print "
+                "secrets and never restart the gateway by hand."
+            ),
+            "readback": (
+                "guard-activation-health.py --json output, the custom value compared byte "
+                "for byte, an unsigned probe refused, and one matching intake receipt file."
+            ),
+            "undo": "Revoke the created route and hook mapping with scripts/revoke-podcast-client.sh.",
+        },
+        {
+            "id": "models",
+            "kind": "auto",
+            "title": "Set the client's writing model and judge model",
+            "does": (
+                "Compare the SET model ids from set-podcast-models.py --check with the "
+                "sheet choices; skip only when both match. Otherwise run "
+                "set-podcast-models.py --content <writing> --judge <judge> as the normal "
+                "user with the sheet values, then --check."
+            ),
+            "readback": (
+                "set-podcast-models.py --check exits 0 with both tiers SET, different, "
+                "and both SET ids equal to the sheet model choices."
+            ),
+            "undo": "Restore the prior client models file from the private pre-set record.",
+            "run": _run_models,
+        },
+        {
+            "id": "survey_fill",
+            "kind": "manual",
+            "title": "Fill surveys and delivery workflows for this client",
+            "does": (
+                "Fill both surveys with the brand images at F13 sizes (1800 by 720, under "
+                "500 KB, faces and words in the middle 60 percent), the legal name and the "
+                "help phone. Fill workflows 04 and 06 with the approved sender and sign-off. "
+                "Verify one ready message, delivery holds and receipts. Keep F28 and the "
+                "voice paths off until lawyer review (G7) and separate activation. Leave "
+                "07 and 09 through 11 in Draft."
+            ),
+            "readback": (
+                "Each survey and workflow reads back: no gray placeholder, no raw token; "
+                "sender and sign-off match the sheet; one ready message only; delivery "
+                "holds and receipt steps present; 07 and 09 to 11 still Draft; F28 and "
+                "voice paths off."
+            ),
+            "undo": "Restore the earlier survey and workflow versions from version history.",
+        },
+        {
+            "id": "fb_inspect",
+            "kind": "auto",
+            "title": "Inspect the Facebook workflows read-only",
+            "does": (
+                "python3 activate-podcast-fb-workflows.py --location <location_id> with no "
+                "write flags and no Facebook values: a read-only report only."
+            ),
+            "readback": "Exit 0 with the report saved in the private receipts.",
+            "undo": "Read only; nothing to undo.",
+            "run": _run_fb_inspect,
+        },
+        {
+            "id": "facebook_triggers",
+            "kind": "manual",
+            "title": "Connect the Facebook lead triggers by hand",
+            "does": (
+                "In the authorized workflow builder select the connected page and form on "
+                "02, 02a and 03. Remove trigger placeholders only after confirmation. "
+                "Check the survey trigger on 01a. Confirm required actions before any "
+                "authorized activation of the new copies. Keep old copies in Draft, ads "
+                "off and traffic held. The helper never adds lead triggers."
+            ),
+            "readback": (
+                "02, 02a and 03 each show the connected page and live form and no "
+                "placeholder; 01a shows the survey trigger; old copies still Draft; ads off."
+            ),
+            "undo": "Restore the prior workflow versions; keep old copies in Draft; leave ads off.",
+        },
+        {
+            "id": "journey_sweep",
+            "kind": "auto",
+            "title": "Run the journey sweep",
+            "does": "python3 journey.py sweep.",
+            "readback": "Exit 0 and the journey tables updated beside the job database.",
+            "undo": "Read and record only; no deletion.",
+            "run": _run_journey_sweep,
+        },
+        {
+            "id": "monitor_run",
+            "kind": "auto",
+            "title": "Run the monitor and check its status",
+            "does": "python3 podcast_monitor.py run.",
+            "readback": "Exit 0 and monitor-status.json beside the job database with a fresh last_run.",
+            "undo": "Read and record only; no deletion.",
+            "run": _run_monitor_run,
+        },
+        {
+            "id": "rollout_record",
+            "kind": "auto",
+            "title": "Save the rollout record privately",
+            "does": "python3 rollout_record.py.",
+            "readback": "rollout-record.json beside the job database and a private copy in the receipts.",
+            "undo": "Read and record only; no deletion.",
+            "run": _run_rollout_record,
+        },
+        {
+            "id": "alarm_enrollment",
+            "kind": "manual",
+            "title": "Enroll the box in the fleet alarm and confirm one check-in",
+            "does": (
+                "Enroll this box in the fleet alarm (F47) and confirm one independent "
+                "check-in returns this box's fresh monitor status. F47 is a separate "
+                "build; if its check-in script or workflow is not on the target, this "
+                "step stays PENDING and the setup stays incomplete."
+            ),
+            "readback": (
+                "One fresh check-in for this box with task ok, last_success and a fresh "
+                "last_run; the alarm reads monitor-status.json, not exit status alone."
+            ),
+            "undo": "Remove only this box's enrollment; keep the alarm and other boxes in place.",
+        },
+        {
+            "id": "survey_links",
+            "kind": "manual",
+            "title": "Switch the survey links last, after G10",
+            "does": (
+                "LAST, and only after G10. For every survey reference in funnels, sites, "
+                "messages, workflows, ads and profiles, show the source, the old link, the "
+                "new link and the undo side by side. Switch only verified pairs. Read each "
+                "back. Keep the old answers and links for undo. Add safe forwarding where "
+                "approved. Log the switch time in 12-hour Eastern time. Track intake for "
+                "the first day. A fresh install with no old links uses the verified "
+                "no-old-links inventory instead."
+            ),
+            "readback": (
+                "Each switched location reads back the new link; every old link and answer "
+                "is kept; the switch log shows 12-hour Eastern time; the first day of "
+                "intake is tracked."
+            ),
+            "undo": "Reverse each switched pair from the side-by-side list back to its old link.",
+        },
+    ]
+    return steps
+
+
+# --------------------------------------------------------------------------- #
+# CLI
+# --------------------------------------------------------------------------- #
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        prog="setup-podcast-client.py",
+        description=(
+            "Client setup kit (SPEC F59): validate a private filled copy of "
+            "config/client-setup.blank.json and preview the ordered setup path. "
+            "Changes need --apply and a separate --authorize-target."
+        ),
+    )
+    parser.add_argument("--values", required=True, help="private filled values file")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="run the ordered path; needs --authorize-target",
+    )
+    parser.add_argument(
+        "--authorize-target",
+        default="",
+        help="separate target authority, exactly <slug>:<location_id> as in the sheet",
+    )
+    parser.add_argument(
+        "--confirm",
+        default="",
+        help="record a finished manual handoff after its read-back, then continue",
+    )
+    parser.add_argument("--note", default="", help="short note kept in the confirm receipt")
+    parser.add_argument(
+        "--receipts-dir",
+        default="",
+        help="private receipts root (default $PODCAST_SETUP_RECEIPTS_DIR or "
+             "~/.openclaw/podcast-engine/setup-receipts)",
+    )
+    return parser
+
+
+def _load_values(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError:
+        raise Refused("The values file cannot be read. Nothing changed.")
+    except ValueError:
+        raise Refused("The values file is not valid JSON. Nothing changed.")
+    return data
+
+
+def _parse_authority(text):
+    parts = text.strip().split(":")
+    if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+        raise Refused("Fix the target authority: use <slug>:<location_id>. Nothing changed.")
+    return parts[0].strip(), parts[1].strip()
+
+
+def _check_target(values, authority):
+    auth_slug, auth_location = _parse_authority(authority)
+    slug = values["client"]["slug"].strip()
+    location = values["client"]["location_id"].strip()
+    if auth_slug != slug or auth_location != location:
+        raise Refused("The target authority does not match the sheet. Nothing changed.")
+    box_slug = _box_slug()
+    if box_slug and box_slug != slug:
+        raise Refused("This box already belongs to a different client slug. Nothing changed.")
+    box_location = _box_location()
+    if box_location and box_location != location:
+        raise Refused("This box already points at a different Convert and Flow location. Nothing changed.")
+    return box_slug, box_location
+
+
+def _preceding_ok(steps, step_id, folder):
+    for step in steps:
+        if step["id"] == step_id:
+            return True, ""
+        receipt = _read_receipt(folder, step["id"])
+        if not receipt or receipt.get("status") != "OK":
+            return False, step["id"]
+    return False, step_id
+
+
+def _print_step_plan(steps, folder, index):
+    step = steps[index]
+    receipt = _read_receipt(folder, step["id"]) if os.path.isdir(folder) else None
+    state = receipt.get("status") if receipt else "NOT RUN"
+    print("%2d. %-18s [%s] %s" % (index + 1, step["id"], step["kind"], step["title"]))
+    print("    state: %s" % state)
+    print("    does: %s" % step["does"])
+    if step.get("command"):
+        print("    command: %s" % " ".join(step["command"]))
+    print("    read-back: %s" % step["readback"])
+    print("    undo: %s" % step["undo"])
+
+
+def main(argv=None):
+    args = _build_parser().parse_args(argv)
+    if _is_root():
+        sys.stderr.write("REFUSED: run as the box user, never root. Nothing changed.\n")
+        return EXIT_REFUSED
+    if args.confirm and not args.apply:
+        sys.stderr.write("usage: --confirm is only used with --apply\n")
+        return EXIT_USAGE
+    if args.authorize_target and not args.apply:
+        sys.stderr.write("usage: --authorize-target is only used with --apply\n")
+        return EXIT_USAGE
+    try:
+        values = validate_sheet(_load_values(args.values))
+    except Refused as exc:
+        sys.stderr.write("REFUSED: %s\n" % exc)
+        return EXIT_REFUSED
+
+    root = _receipts_root(args.receipts_dir)
+    folder = _receipts_dir(root, values["client"]["slug"].strip())
+    steps = build_steps(values)
+
+    if not args.apply:
+        print(
+            "SETUP PREVIEW (no --apply) for client slug %s. The sheet validated; "
+            "nothing was changed." % values["client"]["slug"].strip()
+        )
+        print("Ordered setup path, %d steps:" % len(steps))
+        for index in range(len(steps)):
+            _print_step_plan(steps, folder, index)
+        print("Run with --apply --authorize-target <slug>:<location_id> to act.")
+        return EXIT_OK
+
+    if not args.authorize_target:
+        sys.stderr.write(
+            "REFUSED: --apply needs --authorize-target <slug>:<location_id>. Nothing changed.\n"
+        )
+        return EXIT_REFUSED
+    try:
+        _check_target(values, args.authorize_target)
+    except Refused as exc:
+        sys.stderr.write("REFUSED: %s\n" % exc)
+        return EXIT_REFUSED
+
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        pass
+
+    if args.confirm:
+        step = next((s for s in steps if s["id"] == args.confirm), None)
+        if step is None:
+            sys.stderr.write("usage: unknown step %s\n" % args.confirm)
+            return EXIT_USAGE
+        if step["kind"] != "manual":
+            sys.stderr.write("usage: step %s is not a manual handoff\n" % args.confirm)
+            return EXIT_USAGE
+        ok, blocker = _preceding_ok(steps, args.confirm, folder)
+        if not ok:
+            sys.stderr.write(
+                "REFUSED: step %s cannot be confirmed yet: step %s is not OK. Nothing changed.\n"
+                % (args.confirm, blocker)
+            )
+            return EXIT_INCOMPLETE
+        note = "operator confirmed after read-back"
+        if args.note.strip():
+            note += ": " + args.note.strip()
+        _write_receipt(folder, args.confirm, {"status": "OK", "note": note})
+
+    ctx = {
+        "values": values,
+        "receipts": folder,
+        "provision_cmd": next(s["command"] for s in steps if s["id"] == "provision"),
+    }
+
+    results = []
+    stopped = False
+    for step in steps:
+        if step["kind"] == "manual":
+            receipt = _read_receipt(folder, step["id"])
+            if receipt and receipt.get("status") == "OK":
+                results.append((step["id"], "OK", receipt.get("note") or "confirmed"))
+                continue
+            _write_receipt(
+                folder,
+                step["id"],
+                {
+                    "status": "PENDING",
+                    "note": "manual handoff waiting for its read-back and --confirm %s" % step["id"],
+                },
+            )
+            results.append((step["id"], "PENDING", "manual handoff"))
+            print("MANUAL HANDOFF NEEDED: %s" % step["id"])
+            print("  does: %s" % step["does"])
+            if step.get("detail"):
+                print("  detail: %s" % step["detail"](ctx))
+            print("  read-back: %s" % step["readback"])
+            print("  undo: %s" % step["undo"])
+            print("  then run: --apply --authorize-target <slug>:<location_id> --confirm %s" % step["id"])
+            stopped = True
+            break
+        status, note = step["run"](ctx)
+        _write_receipt(folder, step["id"], {"status": status, "note": note})
+        results.append((step["id"], status, note))
+        print("%-18s %s - %s" % (step["id"], status, note))
+        if status == "FAIL" and step["id"] == "preflight_roster":
+            sys.stderr.write("REFUSED: %s Nothing changed.\n" % note)
+            return EXIT_REFUSED
+        if status != "OK":
+            stopped = True
+            break
+
+    done = {item[0] for item in results if item[1] == "OK"}
+    pending = [s["id"] for s in steps if s["id"] not in done]
+    print("Steps OK: %d of %d." % (len(done), len(steps)))
+    if pending:
+        print("Not complete: %s" % ", ".join(pending))
+        return EXIT_INCOMPLETE
+    print("SETUP PATH COMPLETE: every required step is OK.")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
