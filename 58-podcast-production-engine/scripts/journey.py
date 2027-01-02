@@ -2526,6 +2526,15 @@ def cmd_delivery_record(conn, args):
             "at=excluded.at, checked_at=excluded.checked_at",
             (delivery_id, job_id, contact_id, channel, stored_ref, state, at, checked_at),
         )
+        if stored_ref:
+            # One true record per handoff: a proven row with a provider message
+            # id replaces the earlier no-proof unconfirmed row for the same job,
+            # contact and channel.
+            conn.execute(
+                "DELETE FROM podcast_deliveries WHERE delivery_id != ? AND job_id = ? "
+                "AND contact_id IS ? AND channel = ? AND COALESCE(message_ref, '') = ''",
+                (delivery_id, job_id, contact_id, channel),
+            )
         row = conn.execute(
             "SELECT * FROM podcast_deliveries WHERE delivery_id = ?", (delivery_id,)
         ).fetchone()
