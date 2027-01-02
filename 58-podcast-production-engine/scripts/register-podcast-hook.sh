@@ -616,6 +616,12 @@ Do exactly these steps, in this order, in THIS turn, and nothing else.
 2. Run, with that file path as PAYLOAD_FILE:
    python3 ${SKILL_ROOT}/scripts/webhook/intake_handler.py handle --payload \"\$PAYLOAD_FILE\" --mode trigger-flow --trusted-gateway --json
 3. Read the JSON the handler printed. Its status decides the rest:
+   podcast event       -> the printed JSON names an event and no job (a podcast
+                          event, not a survey). When the handler answers handled,
+                          deferred or duplicate (status duplicate, or duplicate
+                          true), STOP here: start no episode steps and message
+                          nobody. On any other answer, STOP and raise the
+                          operator alert path; do not retry blind.
    accepted            -> continue to step 4 using its job_id.
    duplicate | test | needs_input | accepted-incomplete | bridge_failed | quarantined | rejected
                        -> STOP here. The handler already closed or parked the

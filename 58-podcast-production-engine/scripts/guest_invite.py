@@ -285,6 +285,28 @@ def _invitation_row(conn, invitation_id):
         raise InviteError("invitation not found: %s" % invitation_id)
     return dict(row)
 
+def _undelivered_replacement(conn, invitation):
+    """The fresh row a replace created when sending it failed, or None.
+
+    invitation replace marks the old row `replaced` and creates the fresh row in
+    state `created` at the same moment; _deliver moves it to `sent` only after
+    the webhook accepts the post. The newest `created` row for the same job,
+    guest and purpose is therefore the link that never arrived."""
+    if _clean(invitation.get("state")).lower() != "replaced":
+        return None
+    try:
+        row = conn.execute(
+            "SELECT * FROM podcast_invitations "
+            "WHERE job_id = ? AND contact_id = ? AND purpose = ? "
+            "ORDER BY created_at DESC, invitation_id DESC LIMIT 1",
+            (invitation.get("job_id"), invitation.get("contact_id"),
+             invitation.get("purpose"))).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None or _clean(row["state"]).lower() != "created":
+        return None
+    return dict(row)
+
 # ---------------------------------------------------------------------------
 # Convert and Flow client (Location Private Integration Token, public rail)
 # ---------------------------------------------------------------------------
@@ -448,23 +470,28 @@ def _guest_resend_too_soon(conn, invitation):
     return ""
 
 def _pre_send_refusal(client, invitation, guest_requested=False, conn=None,
-                      contact=None):
+                      check_time=True, contact=None):
     """The three checks from the card. Returns a reason, or empty when all pass.
 
     guest_requested is the guest tapping Send it again: the 20 hour reminder
     gap does not hold that one resend back, and the 5 minute guest-requested
-    limit takes its place. When contact is a dict it receives the contact's
-    email and phone from the same contact read, for the invite payload only."""
+    limit takes its place. check_time is False only for the send after a
+    replace: the time check ran on the invitation being replaced, and the
+    fresh row carries that last_sent_at, so checking it again would refuse
+    every resend the pre-replace check just allowed. When contact is a dict it
+    receives the contact's email and phone from the same contact read, for the
+    invite payload only."""
     if _clean(invitation.get("state")).lower() == "finished":
         return "the invitation is finished"
-    if guest_requested:
-        soon = _guest_resend_too_soon(conn, invitation)
-        if soon:
-            return soon
-    else:
-        gap = _sent_too_soon(invitation)
-        if gap:
-            return gap
+    if check_time:
+        if guest_requested:
+            soon = _guest_resend_too_soon(conn, invitation)
+            if soon:
+                return soon
+        else:
+            gap = _sent_too_soon(invitation)
+            if gap:
+                return gap
     refusal, email, phone = _contact_resolution(
         _contact_opted_out(client, _clean(invitation.get("contact_id"))))
     if isinstance(contact, dict):
@@ -535,12 +562,13 @@ def _post_invitation(hook_url, body, custom_value):
     if status < 200 or status >= 300:
         raise InviteError("Convert and Flow invite webhook returned HTTP %s" % status)
 
-def _deliver(action, client, invitation, job, token, base, hook_url):
+def _deliver(action, client, invitation, job, token, base, hook_url, check_time=True):
     """Run the three checks, build the link, post to the webhook, record the send."""
     invitation_id = _clean(invitation.get("invitation_id"))
     contact_id = _clean(invitation.get("contact_id"))
     contact = {}
-    refusal = _pre_send_refusal(client, invitation, contact=contact)
+    refusal = _pre_send_refusal(client, invitation, check_time=check_time,
+                                contact=contact)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": contact_id, "reason": refusal + "; nothing was sent"})
@@ -613,6 +641,13 @@ def cmd_create(args):
     client = _make_client(job.get("location_id"))
     # invitation create takes the job's product, so the hook is chosen from it.
     hook_url = _invite_hook_url(client, job.get("product"))
+    # A new interview invitation starts the guest's ready state fresh; a
+    # progress link for the same guest never clears a finished interview.
+    # Reset BEFORE the invitation is created so a failed reset leaves no
+    # never-delivered invitation row behind for a retry to resend with the
+    # stale ready mark still on the contact.
+    if _clean(args.purpose) == "interview":
+        _reset_contact_voice_state(client, _clean(args.contact_id))
     out = _podcast_state(_invitation_create_args(args))
     invitation_id = _clean(out.get("invitation_id"))
     token = _clean(out.get("raw_token_shown_once"))
@@ -623,10 +658,6 @@ def cmd_create(args):
         invitation = _invitation_row(conn, invitation_id)
     finally:
         conn.close()
-    # A new interview invitation starts the guest's ready state fresh; a
-    # progress link for the same guest never clears a finished interview.
-    if _clean(invitation.get("purpose")) == "interview":
-        _reset_contact_voice_state(client, _clean(invitation.get("contact_id")))
     return _deliver("create", client, invitation, job, token, base, hook_url)
 
 def _requeue_and_deliver(action, invitation_id, guest_requested=False):
@@ -636,11 +667,20 @@ def _requeue_and_deliver(action, invitation_id, guest_requested=False):
         invitation = _invitation_row(conn, invitation_id)
         job = _job_row(conn, invitation.get("job_id"))
         client = _make_client(job.get("location_id"))
+        # A send that failed after a replace leaves the fresh row in state
+        # created: the old link is dead and the new one never arrived. Retrying
+        # the old row completes that one undelivered send; a row still created
+        # has never been delivered, so the time checks do not hold it back.
+        pending = _undelivered_replacement(conn, invitation)
+        if pending is not None:
+            invitation = pending
+        invitation_id = _clean(invitation.get("invitation_id"))
         hook_url = _invite_hook_url(client, invitation.get("product"))
         # The three checks run against the named invitation BEFORE a fresh token
         # is minted, so a finished invitation or a recent send changes nothing.
-        refusal = _pre_send_refusal(client, invitation,
-                                    guest_requested=guest_requested, conn=conn)
+        refusal = _pre_send_refusal(
+            client, invitation, guest_requested=guest_requested, conn=conn,
+            check_time=_clean(invitation.get("state")).lower() != "created")
     finally:
         conn.close()
     if refusal:
@@ -658,7 +698,8 @@ def _requeue_and_deliver(action, invitation_id, guest_requested=False):
         fresh = _invitation_row(conn, new_id)
     finally:
         conn.close()
-    return _deliver(action, client, fresh, job, token, base, hook_url)
+    # The time check already ran on the old invitation before it was replaced.
+    return _deliver(action, client, fresh, job, token, base, hook_url, check_time=False)
 
 def cmd_resend(args):
     return _requeue_and_deliver("resend", args.invitation_id,

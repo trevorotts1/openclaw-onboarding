@@ -105,6 +105,13 @@ MEDIA_ASSET_EXTENSIONS = {
 # Evidence kinds a sweep may close again when its proof is later confirmed ok.
 # Cases opened outside this set stay open until a person resolves them.
 AUTO_RECOVER_KINDS = ("late", "failed", "missing", "ambiguous", "no_job", "link_mismatch")
+# Mic-permission refusal keys recorded on handoff 6 by job_events.py
+# _mic_refused. Every sweep rewrites the handoff 6 row, so these keys are
+# carried into every handoff 6 evidence the sweep writes (each branch keeps
+# its own proof and fields), the way handoff 8 keeps its recorded evidence.
+MIC_CARRY_KEYS = (
+    "mic_permission_refused", "refusals", "count", "screen", "day", "contact_id",
+)
 
 OWNER_BY_HANDOFF = {
     1: "operator", 2: "operator", 3: "operator", 4: "engine", 5: "engine",
@@ -1625,6 +1632,15 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     reached6 = h5_state == "ok" or rank >= STAGE_RANK["producing_audio"] or audio_fail
     if reached6:
         prev6 = prev_rows.get(6)
+        prev6_ev = _ev_obj(prev6.get("evidence")) if prev6 else {}
+        mic_carry = {k: prev6_ev[k] for k in MIC_CARRY_KEYS if k in prev6_ev}
+
+        def ev6(obj):
+            # Carry the recorded mic-refusal keys; the branch's own fields win.
+            merged = dict(mic_carry)
+            merged.update(obj)
+            return _ev(merged)
+
         base6 = None
         if 5 in b.rows and h5_state == "ok":
             base6 = _parse_ts(b.rows[5].get("happened_at"))
@@ -1644,28 +1660,28 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
         if guest:
             audio_ev["guests"] = guest
         if guest and guest["waiting"] > 0:
-            b.add(6, "waiting_on_person", _ev({"proof": "guest_pending", "guests": guest}),
+            b.add(6, "waiting_on_person", ev6({"proof": "guest_pending", "guests": guest}),
                   None, "guest finishes the voice sample", audio_deadline, "guest")
         elif audio_fail:
             ev = {"proof": "job_failed", "failed_step": job.get("failed_step"),
                   "attempt_count": job.get("attempt_count")}
-            b.add(6, "failed", _ev(ev), job.get("updated_at"),
+            b.add(6, "failed", ev6(ev), job.get("updated_at"),
                   "repair failed step 11 Audio and resume", audio_deadline, "operator")
         elif gate != "none":
             ev = {"proof": "gate", "gate": gate, "status": status,
                   "audio_progress": progress}
-            b.add(6, "waiting_on_person", _ev(ev), job.get("updated_at"),
+            b.add(6, "waiting_on_person", ev6(ev), job.get("updated_at"),
                   "gate %s is cleared" % gate, audio_deadline,
                   "guest" if gate == "waiting_voice" else "operator")
         elif audio_done:
             done_at = _audio_finish(latest)
             done_at = done_at or job.get("updated_at") or now_s
-            b.add(6, "ok", _ev(audio_ev), done_at, NEXT_BY_HANDOFF[6],
+            b.add(6, "ok", ev6(audio_ev), done_at, NEXT_BY_HANDOFF[6],
                   audio_deadline, "engine")
         elif held:
             ev = {"proof": "held", "hold_reason": job.get("hold_reason"),
                   "queue_state": job.get("queue_state"), "audio_progress": progress}
-            b.add(6, "waiting_on_person", _ev(ev), job.get("updated_at"),
+            b.add(6, "waiting_on_person", ev6(ev), job.get("updated_at"),
                   "operator releases the hold", audio_deadline, "operator")
         else:
             if "11" in steps and "14" not in steps:
@@ -1674,7 +1690,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                 expected = "step 11 Audio"
             ev = dict(audio_ev)
             ev["proof"] = "in_progress"
-            b.add(6, "unknown", _ev(ev), None, expected, audio_deadline, "engine")
+            b.add(6, "unknown", ev6(ev), None, expected, audio_deadline, "engine")
         if 6 in b.rows:
             paused6 = (b.rows[6]["state"] == "waiting_on_person") or scheduled_later
             b.mark_deadline(6, audio_deadline, paused=paused6, prev=prev6, production=True)

@@ -101,6 +101,8 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
         "fallbacks": {"default_persona": "blackceo-house-voice"},
         "catalog_version": "1.3",
     })
+    # Fix 25: the _test flag is only honoured for the designated test contact.
+    os.environ["PODCAST_TEST_CONTACT_ID"] = "test-contact"
     payload.write_text(json.dumps({"preset": "interview", "_test": True,
                                    "show_name": fixture_show}), encoding="utf-8")
     created = data(state("create", "--client-id", "test-client", "--location-id", "test-location",

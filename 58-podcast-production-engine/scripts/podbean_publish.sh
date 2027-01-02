@@ -215,6 +215,8 @@ Common options:
   --explicit <value>      clean | explicit (default clean); the Podbean content
                           rating. Sent as explicit in the publish-proxy payload
                           and as content_explicit in broker/local create.
+                          Refused with a clear reason when the value is
+                          neither clean nor explicit.
   --mode <mode>           pick the show BY MODE instead of trusting a payload
                           podcast_id: personal_podcast_style selects
                           PODBEAN_PODCAST_ID (the personal show),
@@ -856,6 +858,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$EXPLICIT" in
+  clean|explicit) : ;;
+  *) die "--explicit '${EXPLICIT}' is not allowed; must be one of: clean explicit (--explicit must be clean or explicit)" ;;
+esac
+
 command -v curl    >/dev/null 2>&1 || die "curl is required"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
@@ -966,7 +973,6 @@ else
 fi
 if [ -n "$COVER" ] && [ ! -f "$COVER" ]; then die "cover file not found: $COVER"; fi
 case "$EP_TYPE" in public|premium|private) ;; *) die "--type must be public, premium, or private" ;; esac
-case "$EXPLICIT" in clean|explicit) ;; *) die "--explicit must be clean or explicit" ;; esac
 
 # Credentials are checked for presence only; values are never printed.
 # The Channel ID is the ONLY per-client Podbean value and is required in BOTH modes.

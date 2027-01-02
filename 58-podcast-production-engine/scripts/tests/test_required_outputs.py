@@ -246,6 +246,9 @@ class ForceWaiverTighteningCli(unittest.TestCase):
             fh.write(json.dumps({"preset": "interview"}))
         self.env = dict(os.environ)
         self.env["PODCAST_DB_PATH"] = self.db
+        # The test-tagged jobs below use contact id "ct"; the designated test
+        # contact (audit fix 25) is what makes a `_test` payload a test job.
+        self.env["PODCAST_TEST_CONTACT_ID"] = "ct"
 
     def _ps(self, *args, env_extra=None):
         env = dict(self.env)
