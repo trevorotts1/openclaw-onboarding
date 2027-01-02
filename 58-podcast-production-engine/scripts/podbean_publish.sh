@@ -1248,6 +1248,19 @@ print(json.dumps(d))
       else
         log "warning: podcast_state.py did not record the permalink; caller must persist it"
       fi
+      # The real confirmed publish time travels with the episode link: the
+      # scheduled live time for a future release, else the moment this publish
+      # was confirmed. The guest-sample delete clock counts a job live only
+      # when both the link and this time are on the row.
+      PUBLISH_TIME_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      if [ "$PROXY_SCHEDULED" = "true" ] && [ -n "${PROXY_PUBLISH_DATE:-}" ]; then
+        PUBLISH_TIME_ISO="$PROXY_PUBLISH_DATE"
+      fi
+      if python3 "$SW" output --job-id "$JOB_ID" --field publish_timestamp --value "$PUBLISH_TIME_ISO" >&2; then
+        log "publish time recorded via podcast_state.py for job ${JOB_ID}"
+      else
+        log "warning: podcast_state.py did not record the publish time; caller must persist it"
+      fi
       # R-29 / onb-19: record durable media keys from the proxy reply, exactly like
       # the broker/local branch does. Best-effort: warnings, never fatal (the
       # permalink already landed and the episode is live). Forward-compatible:
@@ -1660,6 +1673,20 @@ if [ -n "$JOB_ID" ] && [ -f "$SW" ]; then
     log "permalink recorded via podcast_state.py for job ${JOB_ID}"
   else
     log "warning: podcast_state.py did not record the permalink; caller must persist it"
+  fi
+  # The real confirmed publish time travels with the episode link: the
+  # scheduled live time for a future release, else the moment this publish was
+  # confirmed. The guest-sample delete clock counts a job live only when both
+  # the link and this time are on the row.
+  PUBLISH_TIME_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ "$PUBLISH_STATUS" = "future" ] && [ -n "$PUBLISH_TIMESTAMP" ]; then
+    PUBLISH_TIME_ISO="$(date -u -r "$PUBLISH_TIMESTAMP" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@${PUBLISH_TIMESTAMP}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+    [ -n "$PUBLISH_TIME_ISO" ] || PUBLISH_TIME_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  fi
+  if python3 "$SW" output --job-id "$JOB_ID" --field publish_timestamp --value "$PUBLISH_TIME_ISO" >&2; then
+    log "publish time recorded via podcast_state.py for job ${JOB_ID}"
+  else
+    log "warning: podcast_state.py did not record the publish time; caller must persist it"
   fi
   # Record the durable media key(s). Best-effort: a failure to persist the key is
   # a warning, never fatal (the permalink already landed and the episode is live).

@@ -237,6 +237,10 @@ class DeleteGuestSamplesRetryTest(unittest.TestCase):
         future = _iso(now_dt + timedelta(days=10))
         self._data(self._state(
             "output", "--job-id", self._job_id,
+            "--field", "podbean_permalink",
+            "--value", "https://example.podbean.com/e/fixture/"))
+        self._data(self._state(
+            "output", "--job-id", self._job_id,
             "--field", "publish_timestamp", "--value", future))
         state = DS._load_state(str(self.db))
         out = DS._first_pass(state, now_dt)
@@ -248,6 +252,10 @@ class DeleteGuestSamplesRetryTest(unittest.TestCase):
         sample = self._seed_sample(now_dt - timedelta(days=1))
         sid = sample["sample_id"]
         published = now_dt - timedelta(hours=1)
+        self._data(self._state(
+            "output", "--job-id", self._job_id,
+            "--field", "podbean_permalink",
+            "--value", "https://example.podbean.com/e/fixture/"))
         self._data(self._state(
             "output", "--job-id", self._job_id,
             "--field", "publish_timestamp", "--value", _iso(published)))

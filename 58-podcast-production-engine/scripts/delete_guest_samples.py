@@ -349,29 +349,24 @@ def _approved_use(speaker, state):
 
 
 def _is_published_job(job, now_dt=None):
-    """True only when the episode is really live: a Podbean publish_timestamp
-    at or before now, or a recorded Podbean permalink. A future scheduled
-    publish_timestamp is not live yet and never starts the keep clock."""
-    if not job:
+    """True only when the episode is really live: the recorded Podbean episode
+    link (podbean_permalink) AND a confirmed publish_timestamp at or before
+    now. A time without the episode link (a planned release whose publish
+    never happened) is not live, and a future scheduled time is not live yet."""
+    if not job or not (job.get("podbean_permalink") or "").strip():
         return False
     now_dt = now_dt or _now_dt()
-    raw_ts = (job.get("publish_timestamp") or "").strip()
-    if raw_ts:
-        ts = _parse_ts(raw_ts)
-        return ts is not None and ts <= now_dt
-    if (job.get("podbean_permalink") or "").strip():
-        return True
-    return False
+    ts = _parse_ts(job.get("publish_timestamp"))
+    return ts is not None and ts <= now_dt
 
 
 def _publish_time(job, now_dt=None):
-    """The real publish time: the Podbean publish_timestamp when it is at or
-    before now. Never completed_at and never a future scheduled date."""
-    now_dt = now_dt or _now_dt()
-    dt = _parse_ts(job.get("publish_timestamp"))
-    if dt is None or dt > now_dt:
+    """The real publish time: the confirmed publish_timestamp, only when the
+    episode link is recorded too and the time is at or before now. Never
+    completed_at and never a future scheduled date."""
+    if not _is_published_job(job, now_dt):
         return None
-    return dt
+    return _parse_ts(job.get("publish_timestamp"))
 
 
 def _deadline(sample, rules=None):
