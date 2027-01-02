@@ -43,8 +43,9 @@ One run of the workflow, traced node by node:
       dropped, and its state row is left untouched that run.
     - Coverage state is one of: `roster_unreadable`, `roster_empty`, `roster_partial:<parts>`
       (invalid rows, conflicting duplicates, missing known boxes, short of `expected_boxes`,
-      more rows than `expected_boxes`) or `ok`. A non-ok state is reported to the operator once
-      per distinct state, and recovery is reported once.
+      more rows than `expected_boxes`, or more valid boxes than the serial capacity) or `ok`.
+      A non-ok state is reported to the operator once per distinct state, and recovery is
+      reported once.
     - For each valid box it builds the one fixed, bounded command below and the interval tick
       id `<box_key>:<interval_id>`, where `interval_id = floor(now_ms / (every_minutes * 60000))`.
 5. `IF - box check item` sends box items to `Check-in - invoke fixed command`
@@ -58,8 +59,10 @@ One run of the workflow, traced node by node:
 8. `Alerts - list messages to send` builds one message item per pending outbox row.
    `Alerts - send to operator route` sends each message (Telegram `sendMessage` on the
    separately configured operator route). `Alerts - record send result` and
-   `Outbox - record attempts` mark a confirmed send `sent` and count the attempt. A failed send
-   stays `pending` and is re-emitted and retried on the next run until it is confirmed.
+   `Outbox - record attempts` mark a confirmed send `sent` and count the attempt. A send is
+   confirmed only when the operator route returned a message id; a failed send or a reply with
+   no message id stays `pending`, is re-emitted and is retried on the next run until it is
+   confirmed.
 9. Nothing in this workflow reads the Command Center page or its API, and nothing depends on a
    box being up. With the dashboard closed and every box down, the schedule still runs and the
    operator route still receives the alerts.
@@ -86,14 +89,24 @@ new value). Two guards keep the mirror honest:
 
 The schedule trigger itself is every 5 minutes; it mirrors `monitor.every_minutes`.
 
-The per-box wait bound is derived, not typed into the roster:
-`wait_seconds = min(floor(every_minutes * 60 / 4), max(5, floor((every_minutes * 60 - 30) / expected_boxes)))`.
-At 5 minutes and 25 boxes that is 10 seconds per box, so the serial worst case stays inside one
-interval. The command wraps ssh in `timeout -k 2 <wait_seconds + 3>s`, sets
-`ConnectTimeout=min(wait_seconds, 8)`, and passes `--budget-seconds <wait_seconds>` so the box
-script answers inside the same bound. A dead box costs at most its bound and the run moves on.
-If the roster grows so large that `wait_seconds` falls below 5, the serial model no longer fits
-the interval; move check-ins to parallel lanes before enrolling more boxes.
+The per-box wait bound is derived, not typed into the roster. Let `boxes` be the number of
+valid roster boxes after dedupe. The `timeout -k 2 <wait_seconds + 3>s` wrapper can take
+`wait_seconds + 5` seconds per box (TERM at `wait_seconds + 3`, KILL 2 seconds later), and 30
+seconds are reserved for the rest of the run, so the plan allows
+`boxes * (wait_seconds + 5) <= every_minutes * 60 - 30`:
+
+    wait_seconds = min(floor(every_minutes * 60 / 4),
+                       floor((every_minutes * 60 - 30) / boxes) - 5)
+
+At 5 minutes and 25 boxes that is `min(75, floor(270 / 25) - 5) = 5` seconds per box, and the
+serial worst case is `25 * (5 + 5) = 250` seconds, inside the 300-second interval. The command
+sets `ConnectTimeout=min(wait_seconds, 8)` and passes `--budget-seconds <wait_seconds>` so the
+box script answers inside the same bound. A dead box costs at most its bound and the run moves
+on. The serial model has a hard enrollment cap: `wait_seconds` must be at least 5 seconds, so
+one five-minute run can check at most `floor((5 * 60 - 30) / (5 + 5)) = 27` boxes. When the
+valid roster has more boxes than the cap, the plan checks no box and reports
+`roster_partial:over_capacity=<boxes>_of_<cap>`; move check-ins to parallel lanes before
+enrolling more boxes.
 
 ## Private Data Tables (outside the boxes)
 
@@ -153,7 +166,12 @@ What the script does for one tick:
   interval and a bounded tick ledger (64 ids), mode 0600. A new tick in an interval that already
   ran does not run the monitor again; it reports the current status.
 - Runs the monitor with a child budget of `max(2, budget - 1)` seconds so the answer leaves the
-  box before the transport timeout.
+  box before the transport timeout. When `--budget-seconds` is omitted the budget is the whole
+  monitor allowance: the sum of the configured task `timeout_seconds` plus the daily sweep
+  timeout plus the alert allowance (30 seconds) plus one second. For the shipped seven
+  120-second tasks that is `7 * 120 + 120 + 30 + 1 = 991` seconds, so the child timeout
+  (`990` seconds) covers the tasks, the daily sweep and alert processing without killing a task
+  mid-run.
 - Reads `monitor-status.json` and `alert-undelivered.json` beside the job database. It decides
   health from `monitor-status.json`, not from the monitor's exit code: `last_run` must parse and
   be at or after the start of the current interval (fresh), every task in `config/monitor-tasks.json`
@@ -162,8 +180,8 @@ What the script does for one tick:
 - Answers one JSON object with only: `schema`, `status`, `ok`, `tick`, `box_key`, `ran_monitor`,
   `run_note`, `monitor_exit`, `last_run`, `fresh`, `last_good_run`, `tasks` (per task `ok`,
   `last_success`, safe `reason`), `missing_tasks`, `failed_tasks`, `config` (the three monitor
-  numbers), `pending_alerts` (sanitized from `alert-undelivered.json`, each with a stable `id`),
-  `pending_alerts_total`, `checked_at`.
+  numbers), `pending_alerts` (the newest 50 sanitized from `alert-undelivered.json`, each with a
+  stable `id`), `pending_alerts_total` (how many are waiting), `checked_at`.
 - Sanitizes every reason and message text: bearer and token shapes, hex runs of 32 or more,
   email addresses and phone numbers are replaced with `[redacted]`, text is truncated, and only
   the fields listed above leave the box. No credential, path, hostname or guest detail is
@@ -209,7 +227,7 @@ after the start of the current interval (`fresh: true`). Only a fresh answer res
   task, a missing task, or config drift): this is a separate unhealthy state, never a healthy
   check. `consecutive_misses = 0` (silence resets on the fresh response), `alert_stage = none`,
   and the box enters the reads unhealthy state. One `PODCAST FLEET ALARM WARN ... reads are not
-  healthy` message is sent per distinct failing signature (`last_run`, failed or skipped task
+  healthy` message is sent per distinct failing signature (status, failed or skipped task
   reasons, missing tasks, config drift). The signature repeating is quiet. The box stays not
   healthy until a healthy answer, which sends the one RECOVERED message.
 - No timely fresh answer: `consecutive_misses` increases by 1. This covers a timeout, ssh or
@@ -238,19 +256,29 @@ counted that run.
 - Every message passes through `podcast_fleet_alarm_outbox` before it is sent. `out_id` is the
   stable identifier: `miss|<box_key>|<interval>|warned|escalated`,
   `reads|<box_key>|<sig>|<interval>`, `recover|<box_key>|<interval>`,
-  `blocked|<box_key>|<interval>|<hash>`, `coverage|<hash>|<interval>`,
-  `coverage|recovered|<interval>`, `relay|<box_key>|<alert id>`, `config|<hash>|<day>`,
-  `state|unreadable|<day>`. A transition that recurs after a recovery gets a new interval
-  suffix, so it warns again; the same transition re-evaluated in one interval keeps one id. A
-  config or state read failure is reported once per day while it lasts.
-- A message is retained as `pending` until a send is confirmed. A failed send stays pending,
-  is re-emitted on every run and retried, and is never lost and never silently re-created: an
-  `out_id` already in the outbox (pending or sent) is not duplicated.
-- Undelivered local alerts: the check-in returns the sanitized `pending_alerts` from the box's
-  `alert-undelivered.json`, each with a stable `id` (sha256 of its identifying fields). The
-  alarm relays each one once by `relay|<box_key>|<alert id>` from any valid matching reply
-  (healthy, unhealthy or stale), appends the alert id to the message, and never edits or clears
-  the box file. An already-queued id is not queued again; a pending one is retried until
+  `blocked|<box_key>|<hash>|<last_good_reads_at>`, `coverage|<hash>|<interval>`,
+  `coverage|recovered|<interval>`, `relay|<box_key>|<alert id>`,
+  `relay-backlog|<box_key>|<hash>`, `config|<hash>|<day>`,
+  `state|unreadable|<day>`. The reads `<sig>` covers the status, failed or skipped tasks,
+  missing tasks and config drift, not `last_run`, so an unchanged failing state re-evaluated on
+  the next cycle is quiet; a transition that recurs after a recovery gets a new interval suffix
+  and warns again. The blocked warning is keyed by its reason and the box's last good read, so
+  it is sent once while the same block lasts and again only after a later recovery. A config or
+  state read failure is reported once per day while it lasts.
+- A message is retained as `pending` until a send is confirmed by a returned message id
+  (`message_id` or `messageId`, direct or under `result`). A failed send, a missing result or a
+  reply without a message id stays pending, is re-emitted on every run and retried, and is
+  never lost and never silently re-created: an `out_id` already in the outbox (pending or
+  sent) is not duplicated.
+- Undelivered local alerts: the check-in returns the newest `pending_alerts` (up to 50, the
+  limit `MAX_PENDING_ALERTS`) from the box's `alert-undelivered.json`, each with a stable `id`
+  (sha256 of its identifying fields), and reports how many are waiting in
+  `pending_alerts_total`. The alarm relays each listed alert once by `relay|<box_key>|<alert id>`
+  from any valid matching reply (healthy, unhealthy or stale), appends the alert id to the
+  message, and never edits or clears the box file. When `pending_alerts_total` is larger than
+  the list the alarm was given, it says so once per distinct total
+  (`relay-backlog|<box_key>|<hash>`): `PODCAST FLEET ALARM UNDELIVERED ALERTS WAITING` names how
+  many are waiting. An already-queued id is not queued again; a pending one is retried until
   confirmed.
 - The alarm sends no guest message, no survey, no episode, no publish or production workflow.
 
