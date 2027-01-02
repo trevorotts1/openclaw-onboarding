@@ -23,10 +23,13 @@
 //      when both rows carry the same or different identities);
 //   6. that one row belongs to the payload client (email and last name both
 //      match) and is in good standing (good_standing is YES);
-//   7. when the request names a show (payload show_slug), that one row's show
-//      marker (roster notes "--show <SHOW_SLUG>" written at provisioning) must
-//      equal it. A request that names no show keeps working as before and the
-//      result says the show was not checked.
+//   7. when the request names a show (payload show_slug or show_name), that one
+//      row's explicit show marker (roster notes "show_marker=<SHOW_SLUG>",
+//      written by the provisioner with the publish script's show_slug rule)
+//      must equal it when the row carries one. A row with no explicit show
+//      marker (every row written before the marker was added) never refuses
+//      for the show: the result says the show was not checked. A request that
+//      names no show also says the show was not checked.
 //
 // It never falls back to the first matching row, never falls back to the raw
 // payload channel and never trusts episode deduplication or setup alone.
@@ -70,10 +73,12 @@ function rowIncomplete(row) {
          rowField(row, 'podbean_channel_id') === '';
 }
 
-// Show slug written on the roster row at provisioning:
-// "provisioned by provision-podcast-client.sh --show <SHOW_SLUG>".
-function rowShowSlug(row) {
-  const m = rowField(row, 'notes').match(/--show\s+([A-Za-z0-9_]+)/);
+// Explicit show marker written on the roster row at provisioning:
+// "provisioned by provision-podcast-client.sh show_marker=<SHOW_SLUG>".
+// Only this marker names the show; the older "--show <client-slug>" note text
+// is not a show marker and reads as none.
+function rowShowMarker(row) {
+  const m = rowField(row, 'notes').match(/\bshow_marker\s*=\s*([^\s;]+)/);
   return m ? showNorm(m[1]) : '';
 }
 
@@ -125,7 +130,7 @@ function evaluateChannelGuard(rows, payload) {
     const rChannel = rowField(r, 'podbean_channel_id');
     const rEmail = guardNorm(r.email);
     const rLast = guardNorm(r.last_name);
-    const rShow = rowShowSlug(r);
+    const rShow = rowShowMarker(r);
     if (proposed && rChannel === proposed) return true;
     const sameClient = (email !== '' && rEmail === email) || (lastName !== '' && rLast === lastName);
     if (sameClient) {
@@ -174,18 +179,17 @@ function evaluateChannelGuard(rows, payload) {
     return out;
   }
   if (namedShow) {
-    const rowShow = rowShowSlug(row);
-    if (!rowShow) {
-      out.channel_guard_verdict = 'show_mismatch';
-      out.channel_guard_reason_detail = 'the roster row binding this channel carries no show marker, so the show named in the request cannot be verified';
-      return out;
+    const rowShow = rowShowMarker(row);
+    if (rowShow) {
+      if (rowShow !== namedShow) {
+        out.channel_guard_verdict = 'show_mismatch';
+        out.channel_guard_reason_detail = 'the roster row binding this channel carries a different show marker than the one named in the request';
+        return out;
+      }
+      out.channel_guard_show_checked = true;
+    } else {
+      out.channel_guard_reason_detail = 'show was not checked: the roster row binding this channel carries no explicit show marker';
     }
-    if (rowShow !== namedShow) {
-      out.channel_guard_verdict = 'show_mismatch';
-      out.channel_guard_reason_detail = 'the roster row binding this channel belongs to a different show than the one named in the request';
-      return out;
-    }
-    out.channel_guard_show_checked = true;
   }
   if (String(row.good_standing === null || row.good_standing === undefined ? '' : row.good_standing).trim() !== 'YES') {
     out.channel_guard_verdict = 'not_in_good_standing';

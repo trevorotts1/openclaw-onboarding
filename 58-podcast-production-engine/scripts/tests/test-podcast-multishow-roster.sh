@@ -180,6 +180,13 @@ pass "P1: ledger steps recorded for both shows"
 grep -q '^roster_email=sample@example.com$' "$WORK/facts.log" || fail "P1: roster_email fact not persisted (revoke derives it from here)"
 grep -q '^roster_last_name=sample$' "$WORK/facts.log" || fail "P1: roster_last_name fact not persisted"
 pass "P1: roster_email/last_name facts persisted for revoke to derive"
+# Each row notes the explicit show marker for its own show (the publish
+# script's show_slug rule), never the client slug.
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelA1")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=PERSONAL" ] \
+  || fail "P1: PERSONAL row note is not the explicit show marker: $(jq -r '[.[] | select(.podbean_channel_id=="channelA1")] | .[0].notes' "$STATE")"
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelB2")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=INTERVIEW" ] \
+  || fail "P1: INTERVIEW row note is not the explicit show marker: $(jq -r '[.[] | select(.podbean_channel_id=="channelB2")] | .[0].notes' "$STATE")"
+pass "P1: each roster row notes its own explicit show marker (not the client slug)"
 
 # --- P2: idempotent re-run -> reuse, never duplicate ------------------------
 OUT2="$(run_provision 0 "Sample@Example.com" "-" "PERSONAL:channelA1" "INTERVIEW:channelB2")" || fail "P2: re-run exited nonzero"
@@ -199,6 +206,13 @@ pass "P5: PODCAST_CLIENT_LAST_NAME overrides the derived last name"
 ALL_OUT="$(run_provision 0 "sample@example.com" "-" "AUDIT:channelD4" 2>&1)" || true
 printf '%s' "$ALL_OUT" | grep -q "$API_KEY" && fail "P8: API key value leaked in output"
 pass "P8: the N8N API key value never appears in script output"
+
+# --- P9: marker follows the publish script's show_slug rule ------------------
+stop_mock; start_mock "$WORK/empty.json"
+run_provision 0 "sample@example.com" "-" "SOFT__GIRL_ERA_:channelE5" >/dev/null || fail "P9: provision exited nonzero"
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelE5")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=SOFT_GIRL_ERA" ] \
+  || fail "P9: marker not normalized by the show_slug rule: $(jq -r '[.[] | select(.podbean_channel_id=="channelE5")] | .[0].notes' "$STATE")"
+pass "P9: the marker is normalized by the same rule the publish script uses"
 
 # --- P6: dry-run writes nothing, still emits env lines -----------------------
 stop_mock; start_mock "$WORK/empty.json"

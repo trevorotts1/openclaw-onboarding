@@ -130,13 +130,20 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.ok(N['Respond  --  Publish Readback Failed'].parameters.responseBody.includes("outcome: 'unknown'"));
 }
 // Channel guard: an incomplete roster row holds only the client and show it
-// affects, and a request that names a show is checked against the row's show.
+// affects, and a request that names a show is checked only against the row's
+// explicit show marker (written by the provisioner with the publish script's
+// show_slug rule). A row without one never refuses for the show.
 {
   const guardCode = fs.readFileSync(path.join(dir, 'publish-channel-guard.js'), 'utf8');
   const runGuard = (body, rows) => new Function('$', '$input', guardCode)(
     () => ({ first: () => ({ json: { body } }) }),
     { all: () => rows.map(r => ({ json: r })) })[0].json;
-  const good = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: 'C1', good_standing: 'YES', notes: 'provisioned by provision-podcast-client.sh --show EDGE_TALK' };
+  // Exact note written by provision-podcast-client.sh for --show <SHOW_SLUG>:<channel>.
+  const writerNote = (slug) => `provisioned by provision-podcast-client.sh show_marker=${slug}`;
+  // Old rows carry the client slug in the old "--show" note text; they have no
+  // explicit show marker.
+  const oldWriterNote = (clientSlug) => `provisioned by provision-podcast-client.sh --show ${clientSlug}`;
+  const good = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: 'C1', good_standing: 'YES', notes: writerNote('EDGE_TALK') };
   const req = { podcast_id: 'C1', client_email: 'a@b.co', client_last_name: 'Doe' };
   // Unrelated client's incomplete row does not hold this show.
   const otherPartial = { email: 'other@x.co', last_name: 'Other', podbean_channel_id: '', good_standing: 'YES', notes: '' };
@@ -150,7 +157,7 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(v.channel_guard_show_checked, false);
   assert.ok(v.channel_guard_reason_detail.includes('not checked'));
   // Same client's incomplete row for another show does not hold this show.
-  const sameClientOtherShow = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: '', good_standing: 'YES', notes: 'provisioned by provision-podcast-client.sh --show PERSONAL' };
+  const sameClientOtherShow = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: '', good_standing: 'YES', notes: writerNote('PERSONAL') };
   v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [good, sameClientOtherShow]);
   assert.strictEqual(v.channel_guard_passed, true, v.channel_guard_reason_detail);
   // Same client's incomplete row with no show marker still holds this publish.
@@ -166,19 +173,30 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   // It still refuses missing, unbound, duplicate and mismatched channels.
   assert.strictEqual(runGuard({ ...req, podcast_id: '' }, [good]).channel_guard_verdict, 'channel_missing');
   assert.strictEqual(runGuard({ ...req, podcast_id: 'C9' }, [good]).channel_guard_verdict, 'channel_unbound');
-  const dup = { ...good, email: 'z@z.co', last_name: 'Zed', notes: 'provisioned by provision-podcast-client.sh --show OTHER' };
+  const dup = { ...good, email: 'z@z.co', last_name: 'Zed', notes: writerNote('OTHER') };
   assert.strictEqual(runGuard(req, [good, dup]).channel_guard_verdict, 'channel_duplicate');
   const other = { email: 'z@z.co', last_name: 'Zed', podbean_channel_id: 'C1', good_standing: 'YES', notes: '' };
   assert.strictEqual(runGuard(req, [other]).channel_guard_verdict, 'channel_mismatch');
   assert.strictEqual(runGuard({ ...req, client_email: '' }, [good]).channel_guard_verdict, 'identity_missing');
   assert.strictEqual(runGuard(req, [{ ...good, good_standing: 'NO' }]).channel_guard_verdict, 'not_in_good_standing');
-  // The show named in the request must match the row's show marker.
+  // An explicit show marker for another show is refused, and the show named by
+  // title (older request shape) is checked against the same marker.
   v = runGuard({ ...req, show_slug: 'PERSONAL' }, [good]);
   assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
-  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [{ ...good, notes: '' }]);
+  v = runGuard({ ...req, show_name: 'Edge Talk' }, [good]);
+  assert.strictEqual(v.channel_guard_passed, true, v.channel_guard_reason_detail);
+  assert.strictEqual(v.channel_guard_show_checked, true);
+  v = runGuard({ ...req, show_name: 'Edge Talk' }, [{ ...good, notes: writerNote('PERSONAL') }]);
   assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
-  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [{ ...good, notes: 'provisioned by provision-podcast-client.sh --show PERSONAL' }]);
-  assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
+  // A row with no explicit show marker (new row without notes, or a row
+  // written before this change with the old client-slug note) is never
+  // refused for the show; the result says the show was not checked.
+  for (const notes of ['', oldWriterNote('jane-doe'), oldWriterNote('PERSONAL')]) {
+    v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [{ ...good, notes }]);
+    assert.strictEqual(v.channel_guard_passed, true, v.channel_guard_reason_detail);
+    assert.strictEqual(v.channel_guard_show_checked, false);
+    assert.ok(v.channel_guard_reason_detail.includes('not checked'));
+  }
   assert.strictEqual(runGuard(req, []).channel_guard_verdict, 'roster_unavailable');
 }
 // Draft cleanup: delete only an episode proven to be a draft, refuse an
