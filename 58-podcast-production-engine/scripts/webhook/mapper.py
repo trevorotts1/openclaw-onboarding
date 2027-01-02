@@ -320,21 +320,28 @@ def _collapse_ws(value):
 
 
 def validate_and_normalize(raw, tables):
-    """Apply value-shape validation. Returns (canonical, warnings). A field whose
-    value is implausible for its meaning is DROPPED with a warning; if it was a
-    required field, its absence is caught later by the required-field gate."""
+    """Apply value-shape validation. Returns (canonical, warnings, invalid). A
+    field whose value is implausible for its meaning is DROPPED with a warning;
+    if it was a required field, its absence is caught later by the
+    required-field gate. invalid lists optional fields that were PRESENT but
+    unusable (product); map_payload routes those to needs_input instead of
+    silently dropping them."""
     canonical = {}
     warnings = []
+    invalid = []
     for field, value in raw.items():
         if value is None or (isinstance(value, str) and value.strip() == "" and field not in BOOL_FIELDS):
             continue
         if isinstance(value, str) and _PLACEHOLDER_RE.search(value):
             warnings.append("field %s carries an unfilled provisioning placeholder; dropped" % field)
+            if field == "product":
+                invalid.append(field)
             continue
         if field == "product":
             token = normalize_product(value)
             if token is None:
-                warnings.append("field product value did not normalize to a known product; dropped")
+                warnings.append("field product value did not normalize to a known product; needs_input")
+                invalid.append("product")
                 continue
             canonical[field] = token
         elif field in ENUM_FIELDS:
@@ -360,9 +367,9 @@ def validate_and_normalize(raw, tables):
             canonical[field] = _collapse_ws(value)
         else:
             canonical[field] = value if not isinstance(value, str) else value.strip()
-    if "product" not in canonical:
+    if "product" not in canonical and "product" not in invalid:
         canonical["product"] = DEFAULT_PRODUCT
-    return canonical, warnings
+    return canonical, warnings, invalid
 
 
 # -----------------------------------------------------------------------------
@@ -513,7 +520,7 @@ def map_payload(body, tables=None, expected_location_id=None):
     style_token = _resolve_style_token(candidates, mode_tables)
     eff_tables = _augment_field_aliases_for_style(mode_tables, style_token)
     raw, provenance, unknown = resolve_fields(candidates, eff_tables)
-    canonical, warnings = validate_and_normalize(raw, tables)
+    canonical, warnings, invalid = validate_and_normalize(raw, tables)
 
     result = {
         "canonical": canonical,
@@ -532,6 +539,9 @@ def map_payload(body, tables=None, expected_location_id=None):
         return result
 
     missing = required_missing(canonical, tables)
+    for field in invalid:
+        if field not in missing:
+            missing.append(field)
     if missing:
         result["status"] = "needs_input"
         result["missing"] = missing
@@ -1003,6 +1013,22 @@ def self_test():
     rvd = map_payload(vdp, tables, expected_location_id=loc)
     check("visual_description carried into canonical",
           rvd["canonical"].get("visual_description") == "sunset")
+
+    # Product: a missing product still defaults to basic, a known human label
+    # normalizes, and a value that is PRESENT but not recognized goes to
+    # needs_input naming product instead of silently becoming basic.
+    check("missing product still defaults to basic",
+          r2["canonical"].get("product") == "basic")
+    ok_prod = {"data": dict(mk["data"], product="Join the host in my own voice")}
+    r_op = map_payload(ok_prod, tables, expected_location_id=loc)
+    check("known duo product label maps to duo",
+          r_op["canonical"].get("product") == "duo")
+    bad_prod = {"data": dict(mk["data"], product="Podcast Platinum")}
+    r_bp = map_payload(bad_prod, tables, expected_location_id=loc)
+    check("unrecognized product -> needs_input naming product",
+          r_bp["status"] == "needs_input" and "product" in r_bp["missing"])
+    check("unrecognized product is not defaulted to basic",
+          "product" not in r_bp["canonical"])
 
     print("== mapper self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILED"))
     return 0 if ok else 1
