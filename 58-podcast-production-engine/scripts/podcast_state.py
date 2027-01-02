@@ -1059,10 +1059,41 @@ def _invitation_key(value) -> str | None:
 def _job_by_fingerprint(conn, client_id: str, fingerprint: str):
     """The job of this client that already holds this submission fingerprint."""
     return conn.execute(
-        "SELECT job_id, invitation_id FROM podcast_jobs "
+        "SELECT job_id, invitation_id, status FROM podcast_jobs "
         "WHERE client_id = ? AND submission_fingerprint = ?",
         (client_id, fingerprint),
     ).fetchone()
+
+
+RETRY_LEDGER_NOTE = "operator-sanctioned retry"
+
+
+def _ledger_retry_requested(args) -> bool:
+    """True when the intake ledger record for this --job-key carries the
+    operator-sanctioned retry mark webhook/ledger.register_retry writes.
+
+    The webhook handler resets the ledger record to received and appends that
+    note before it calls create again; a plain duplicate redelivery leaves the
+    record failed and carries no retry note."""
+    job_key = (getattr(args, "job_key", None) or "").strip()
+    if not job_key:
+        return False
+    path = os.path.join(resolve_ledger_dir(getattr(args, "ledger_dir", None)),
+                        job_key + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    notes = record.get("notes")
+    if not isinstance(notes, list):
+        return False
+    for entry in reversed(notes):
+        if isinstance(entry, dict) and isinstance(entry.get("note"), str):
+            return entry["note"] == RETRY_LEDGER_NOTE
+    return False
 
 
 def _invitation_scoped_fingerprint(base: str, invitation_id: str) -> str:
@@ -1656,7 +1687,31 @@ def cmd_create(conn, args):
         # duplicate-handling record).
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _append_event(conn, job_id, None, None, "duplicate submission (idempotent no-op)")
+            retry_reset = (existing["status"] == "failed"
+                           and _ledger_retry_requested(args))
+            if retry_reset:
+                # Operator-sanctioned retry of a failed job: the file ledger
+                # register_retry reset the record to received, so put the job
+                # back at the start and restore its payload; the step driver
+                # then resumes instead of leaving a terminal failed row.
+                ts = iso(now_utc())
+                conn.execute(
+                    "UPDATE podcast_jobs SET status = 'received', failed_step = NULL, "
+                    "last_error = NULL, attempt_count = 0, queue_state = 'none', "
+                    "queued_at = NULL, queued_service = NULL, queue_deadline = NULL, "
+                    "resume_stage = NULL, updated_at = ? WHERE job_id = ?",
+                    (ts, job_id),
+                )
+                conn.execute(
+                    "INSERT INTO podcast_job_payloads (job_id, payload_json, stored_at) "
+                    "VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET "
+                    "payload_json = excluded.payload_json, stored_at = excluded.stored_at",
+                    (job_id, json.dumps(payload, ensure_ascii=False), ts),
+                )
+                _append_event(conn, job_id, "failed", "received",
+                              "operator-sanctioned retry reset job to received")
+            else:
+                _append_event(conn, job_id, None, None, "duplicate submission (idempotent no-op)")
             _touch(conn, job_id)
             if args.job_key:
                 _link_ledger(job_id, args.job_key, resolve_ledger_dir(args.ledger_dir))
@@ -1665,7 +1720,9 @@ def cmd_create(conn, args):
         except Exception:
             conn.execute("ROLLBACK")
             raise
-        _emit(args, {"job_id": job_id, "status": "duplicate", "fingerprint": fingerprint})
+        _emit(args, {"job_id": job_id,
+                     "status": "received" if retry_reset else "duplicate",
+                     "fingerprint": fingerprint})
         # run-begin is idempotent; mirroring on the duplicate path heals a card
         # missed while the board was down during the original create.
         row = _load_job(conn, job_id)
