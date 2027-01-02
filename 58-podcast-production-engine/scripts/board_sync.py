@@ -12,6 +12,11 @@ status:
     with a phase/status patch (or the blocked triad for a held job), matching
     the mirror podcast_state.py performs on state transitions.
 
+A finished job (complete, lane done) or a failed job (failed, lane blocked)
+that already has a card mapped is also corrected when its card shows another
+lane, so a missed final mirror is repaired on the next pass. A finished job
+with no card mapped is left alone: no late card is ever created for it.
+
 It prints one JSON object with `synced`, `restored`, `corrected` and `behind`
 and writes the same to board-sync.json beside the job database:
 
@@ -47,40 +52,51 @@ import podcast_state  # noqa: E402
 STATUS_FILENAME = "board-sync.json"
 
 
-def _expected_lane(status: str):
+def _job_deliverable_url(row) -> str:
+    """The job's real script or package link for the review move (http(s) only,
+    the form the CC PATCH deliverable_url accepts). Empty when none is saved."""
+    keys = row.keys() if hasattr(row, "keys") else ()
+    for column in ("speech_script_url", "episode_package_url"):
+        value = (row[column] or "").strip() if column in keys else ""
+        if value.lower().startswith(("http://", "https://")):
+            return value
+    return ""
+
+
+def _expected_lane(status: str, has_link: bool = True):
     """The CC status a card should show for this job status. Mirrors the
     phase-to-lane table in command-center/WIRING.md and the writer's
-    _board_mirror_advance / _board_patch_phase (in_qc is review, holds are
-    blocked, every other forward stage is in_progress)."""
+    _board_mirror_advance / _board_patch_phase (in_qc is review once the job
+    has a script or package link, else it stays in_progress because the CC
+    review gate refuses a review move with no registered deliverable; holds
+    are blocked, every other forward stage is in_progress)."""
     if status == "complete":
         return "done"
     if status == "failed" or status in podcast_state.HOLDING_STATES:
         return "blocked"
     if status == "in_qc":
-        return "review"
+        return "review" if has_link else "in_progress"
     if status in podcast_state.FORWARD_ORDER:
         return "in_progress"
     return None
 
 
 def _read_jobs(db_path: str):
-    """Read the unfinished jobs from the job database, read-only.
+    """Read the jobs from the job database, read-only.
 
-    A database file that does not exist yet means there are no jobs (empty
-    list). A read error is raised so the caller can report the board as behind
-    and fail the pass; it is never reported as zero jobs."""
+    Finished jobs are included so a card left on an old lane is corrected; the
+    caller never creates a card for a finished job that has none. A database
+    file that does not exist yet means there are no jobs (empty list). A read
+    error is raised so the caller can report the board as behind and fail the
+    pass; it is never reported as zero jobs."""
     if not os.path.exists(db_path):
         return []
     uri = "file:%s?mode=ro" % urllib.request.pathname2url(db_path)
     conn = sqlite3.connect(uri, uri=True, timeout=30.0)
     try:
         conn.row_factory = sqlite3.Row
-        terminal = sorted(podcast_state.TERMINAL_STATES)
-        placeholders = ",".join("?" for _ in terminal)
         return conn.execute(
-            "SELECT * FROM podcast_jobs WHERE status NOT IN (%s) ORDER BY created_at, job_id"
-            % placeholders,
-            terminal,
+            "SELECT * FROM podcast_jobs ORDER BY created_at, job_id"
         ).fetchall()
     finally:
         conn.close()
@@ -119,6 +135,9 @@ def _blocked_triad(row):
     if row["status"] == "queued_credit_out":
         reason, ask = podcast_state.BOARD_BLOCKED_REASONS["hold"]
         return reason, "owner", ask
+    if row["status"] == "failed":
+        reason, ask = podcast_state.BOARD_BLOCKED_REASONS["fail"]
+        return reason, "operator", ask
     hold_reason = ""
     if "hold_reason" in row.keys():
         hold_reason = (row["hold_reason"] or "").strip()
@@ -157,7 +176,18 @@ def _correct_card(row, current: str, expected: str) -> bool:
     if expected == "review" and current not in ("backlog", "in_progress", "review", "testing"):
         if not cc_board.patch_board_card(job_id, phase=status, status="in_progress"):
             return False
-    return cc_board.patch_board_card(job_id, phase=status, status=expected)
+    if expected == "done":
+        # Mirror cc_board close done: register the Podbean permalink as
+        # completion evidence before the done patch so the CC completion
+        # evidence gate can pass.
+        permalink = ""
+        if "podbean_permalink" in row.keys():
+            permalink = (row["podbean_permalink"] or "").strip()
+        if permalink.lower().startswith(("http://", "https://")):
+            cc_board.register_deliverable(job_id, permalink=permalink)
+    deliverable_url = _job_deliverable_url(row) if expected == "review" else None
+    return cc_board.patch_board_card(job_id, phase=status, status=expected,
+                                     deliverable_url=deliverable_url)
 
 
 def sync(db_path: str) -> dict:
@@ -170,12 +200,17 @@ def sync(db_path: str) -> dict:
     rows = _read_jobs(db_path)
     card_map = cc_board._load_map()
     for row in rows:
-        expected = _expected_lane(row["status"])
+        job_id = row["job_id"]
+        terminal = row["status"] in podcast_state.TERMINAL_STATES
+        task_id = card_map.get(job_id)
+        if terminal and not task_id:
+            # A finished or failed job with no card is left alone: never
+            # create a late card for it.
+            continue
+        expected = _expected_lane(row["status"], bool(_job_deliverable_url(row)))
         if expected is None:
             result["behind"] = True
             continue
-        job_id = row["job_id"]
-        task_id = card_map.get(job_id)
         restored_now = False
         if not task_id:
             task_id = _restore_card(row)
@@ -190,6 +225,8 @@ def sync(db_path: str) -> dict:
             result["behind"] = True
             continue
         if _lane_matches(current, expected):
+            if terminal:
+                continue
             if restored_now:
                 result["restored"] += 1
             else:
