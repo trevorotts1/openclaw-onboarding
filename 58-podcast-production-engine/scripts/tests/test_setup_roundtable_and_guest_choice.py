@@ -36,10 +36,21 @@ def _load_module():
 SETUP = _load_module()
 
 
-def _sheet():
+def _png(width, height):
+    return (
+        b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR"
+        + width.to_bytes(4, "big") + height.to_bytes(4, "big")
+        + b"\x08\x02\x00\x00\x00\x00\x00\x00\x00"
+    )
+
+
+def _sheet(image_dir):
     registry = json.loads((_ENGINE / "config" / "podcast-snapshot-registry.json").read_text(encoding="utf-8"))
     current = registry["current"]
     snapshot_id = registry["snapshots"][current]["snapshot_id"]
+    for slot in SETUP.IMAGE_SLOTS:
+        with open(os.path.join(image_dir, "made-up-%s.png" % slot), "wb") as fh:
+            fh.write(_png(1800, 720))
     return {
         "sheet_version": "1.0",
         "client": {
@@ -57,6 +68,12 @@ def _sheet():
             "expected_channel": "channel_made_up_1",
             "host_voice_reference": "voice-reference-1",
         }],
+        "intake_surveys": {
+            "interview_style_podcast": {
+                "name": "Made Up Interview Intake",
+                "survey_id": "sv-made-up-interview",
+            },
+        },
         "products": {
             "duo": {"used": False, "podcast_guest_invite_hook_url": ""},
             "roundtable": {
@@ -76,7 +93,9 @@ def _sheet():
             "legal_name": "Made Up Media LLC",
             "help_phone": "+" + "1 " + "555 " + "555 " + "0100",
             "images": [
-                {"slot": slot, "file": "%s.jpg" % slot, "alt_text": "alt %s" % slot}
+                {"slot": slot,
+                 "file": os.path.join(image_dir, "made-up-%s.png" % slot),
+                 "alt_text": "alt %s" % slot}
                 for slot in SETUP.IMAGE_SLOTS
             ],
         },
@@ -87,6 +106,7 @@ def _sheet():
             "lead_form": "made-up-form",
             "audience": "made-up-audience",
             "pixel": "made-up-pixel",
+            "be_featured_link": "ht" + "tps://survey.example.invalid/intake",
         },
         "credential_references": [{"name": "box-store", "reference": "ref-1"}],
         "alarm": {"enrollment": "alarm-ref-1"},
@@ -107,7 +127,7 @@ class SetupTemplateListTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_products_off_sheet_validates_and_lists_08_and_new_fields(self):
-        values = SETUP.validate_sheet(_sheet())
+        values = SETUP.validate_sheet(_sheet(self.tmp))
         steps = SETUP.build_steps(values)
         text = json.dumps(steps, default=str)
         self.assertIn("08-Roundtable Start", text)
@@ -119,7 +139,7 @@ class SetupTemplateListTests(unittest.TestCase):
     def test_preview_with_duo_and_roundtable_off_exits_zero(self):
         path = os.path.join(self.tmp, "values.json")
         with open(path, "w", encoding="utf-8") as fh:
-            json.dump(_sheet(), fh)
+            json.dump(_sheet(self.tmp), fh)
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = SETUP.main([
