@@ -895,8 +895,9 @@ Per-step undo is in the steps table and each step above.
   automated snapshot request, delegated by step 4 to the one client location
   named in the sheet (`client.location_id`) and to no other account. No other
   account push, no link switch.
-- No custom value outside the three invite hook names, and only in the sheet's
-  own Convert and Flow location.
+- No custom value outside `podcast_guest_invite_hook_url`,
+  `podcast_roundtable_invite_hook_url`, `podcast_roundtable_reminder_hook_url`
+  and `be_featured_link`, and only in the sheet's own Convert and Flow location.
 - No contact field created, changed or deleted; the share field check only
   reads the list.
 - No capability admission beyond the two survey reads of the lost-survey check,
