@@ -1056,13 +1056,48 @@ def _invitation_key(value) -> str | None:
     return text or None
 
 
-def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
-    """job_id of any job of this client that already holds this invitation."""
-    row = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND invitation_id = ?",
-        (client_id, invitation_id),
+def _job_by_fingerprint(conn, client_id: str, fingerprint: str):
+    """The job of this client that already holds this submission fingerprint."""
+    return conn.execute(
+        "SELECT job_id, invitation_id FROM podcast_jobs "
+        "WHERE client_id = ? AND submission_fingerprint = ?",
+        (client_id, fingerprint),
     ).fetchone()
-    return row["job_id"] if row else None
+
+
+def _invitation_scoped_fingerprint(base: str, invitation_id: str) -> str:
+    """Idempotency fingerprint for the same answers under a different invitation.
+
+    A new invitation is a new episode: the same answers resubmitted under it
+    must not be swallowed as a duplicate of the earlier job, while a repeat of
+    this same submission (same invitation) hashes the same and returns the job
+    created for it.
+    """
+    blob = "%s\ninvitation_id=%s" % (base, invitation_id)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _job_holding_invitation(conn, client_id: str, invitation_id: str,
+                            contact_id: str) -> str | None:
+    """job_id of this guest's job that already holds this invitation.
+
+    Invitation values can collide between guests (an invite timestamp minted for
+    two Facebook leads in the same second), so the holder is scoped to the
+    guest's canonical identity: another guest's job never blocks this guest and
+    is never treated as holding this guest's invitation.
+    """
+    rows = conn.execute(
+        "SELECT job_id, contact_id FROM podcast_jobs "
+        "WHERE client_id = ? AND invitation_id = ?",
+        (client_id, invitation_id),
+    ).fetchall()
+    wanted = canonical_guest_id(contact_id)
+    if not wanted:
+        return None
+    for row in rows:
+        if canonical_guest_id(row["contact_id"]) == wanted:
+            return row["job_id"]
+    return None
 
 
 def published_jobs_for_guest(conn, client_id: str, contact_id: str,
@@ -1606,10 +1641,14 @@ def cmd_create(conn, args):
     fingerprint = job_key if job_key else compute_fingerprint(args.contact_id, args.style, payload)
 
     # Idempotency: same (client_id, submission_fingerprint) never runs twice.
-    existing = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-        (args.client_id, fingerprint),
-    ).fetchone()
+    # A new invitation is a new episode: identical answers submitted under a
+    # DIFFERENT invitation are not a repeat of the earlier submission, so they
+    # take an invitation-scoped fingerprint instead of returning the old job.
+    existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
+    if (existing and invitation_id
+            and _invitation_key(existing["invitation_id"]) != invitation_id):
+        fingerprint = _invitation_scoped_fingerprint(fingerprint, invitation_id)
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
     if existing:
         job_id = existing["job_id"]
         # U043: wrap the idempotent no-op in a transaction so the event + touch
@@ -1645,9 +1684,10 @@ def cmd_create(conn, args):
                if args.mode == "interview_style_podcast" else [])
     # A new invitation is a new episode: when the guest already has a published
     # job, let this one through only when the invitation is non-empty and no
-    # job of this client already holds it. Every other case refuses as before.
+    # job of this guest already holds it. Every other case refuses as before.
     new_invitation = (args.mode == "interview_style_podcast" and bool(invitation_id)
-                      and not _job_holding_invitation(conn, args.client_id, invitation_id))
+                      and not _job_holding_invitation(conn, args.client_id,
+                                                      invitation_id, args.contact_id))
     if already and not new_invitation and not _release_granted(args.contact_id):
         first = already[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
@@ -1669,7 +1709,8 @@ def cmd_create(conn, args):
         # creates holding the same invitation cannot both pass the read above.
         if (args.mode == "interview_style_podcast" and invitation_id
                 and not _release_granted(args.contact_id)):
-            holder = _job_holding_invitation(conn, args.client_id, invitation_id)
+            holder = _job_holding_invitation(conn, args.client_id, invitation_id,
+                                             args.contact_id)
             if holder:
                 raise WriterRefused(
                     "create refused: invitation '%s' is already held by job %s "
@@ -1714,10 +1755,7 @@ def cmd_create(conn, args):
     except sqlite3.IntegrityError:
         conn.execute("ROLLBACK")
         # Lost a race to a concurrent create with the same fingerprint: reconcile.
-        existing = conn.execute(
-            "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-            (args.client_id, fingerprint),
-        ).fetchone()
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
         if not existing:
             raise
         job_id = existing["job_id"]
@@ -2623,15 +2661,28 @@ def _speaker_add(conn, args):
         idx = int(row["m"]) + 1 if int(row["m"]) >= 1 else 1
     ts = iso(now_utc())
     speaker_id = new_speaker_id()
+    contact_id = _blank_to_none(args.contact_id)
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if args.role == "guest" and contact_id:
+            # One guest speaker row per job and contact: two guest events can
+            # arrive together, so a second add returns the row already there.
+            existing = conn.execute(
+                "SELECT * FROM podcast_speakers WHERE job_id = ? AND contact_id = ? "
+                "AND role = 'guest' ORDER BY speaker_index, speaker_id LIMIT 1",
+                (args.job_id, contact_id),
+            ).fetchone()
+            if existing is not None:
+                conn.execute("COMMIT")
+                _emit(args, dict(existing))
+                return
         conn.execute(
             "INSERT INTO podcast_speakers ("
             "speaker_id, job_id, contact_id, speaker_index, role, display_name, "
             "pronunciation_hint, sample_id, answers_state, sample_state, included, "
             "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                speaker_id, args.job_id, _blank_to_none(args.contact_id), idx, args.role,
+                speaker_id, args.job_id, contact_id, idx, args.role,
                 _blank_to_none(args.display_name), _blank_to_none(args.pronunciation_hint),
                 _blank_to_none(args.sample_id),
                 args.answers_state or "none", args.sample_state or "none",
@@ -2810,12 +2861,29 @@ def _invitation_get(conn, args):
     _emit(args, dict(_load_invitation(conn, args.invitation_id)))
 
 
+def _copy_guest_answers(old_id: str, new_id: str, db_path: str) -> None:
+    """Keep the guest's saved answers when a replace mints a new invitation id.
+
+    The Command Center writes answers to guest-answers/<invitation_id>.json
+    beside the job database. The same bytes are copied for the new invitation
+    so the guest resumes where they stopped. No answers file means nothing to
+    copy.
+    """
+    folder = os.path.join(os.path.dirname(os.path.abspath(db_path)), "guest-answers")
+    src = os.path.join(folder, "%s.json" % old_id)
+    if not os.path.isfile(src):
+        return
+    with open(src, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    _atomic_write(os.path.join(folder, "%s.json" % new_id), text)
+
+
 def _invitation_replace(conn, args):
     # The old row keeps its token_hash and is marked `replaced`, so the old link
     # is refused as replaced. A new invitation row carries the fresh link token
     # for the same job, contact, show, product, purpose and question set version.
     # The guest's progress rows (job, speakers, samples, permissions) are never
-    # touched by a replace.
+    # touched by a replace; the saved answers file is copied to the new id.
     if not args.invitation_id:
         raise UsageError("invitation replace requires --invitation-id")
     old = _load_invitation(conn, args.invitation_id)
@@ -2841,6 +2909,8 @@ def _invitation_replace(conn, args):
              old["purpose"], token_hash, expires, "created", old["question_set_version"],
              0, None, ts, ts),
         )
+        _copy_guest_answers(old["invitation_id"], invitation_id,
+                            resolve_db_path(getattr(args, "db_path", None)))
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
