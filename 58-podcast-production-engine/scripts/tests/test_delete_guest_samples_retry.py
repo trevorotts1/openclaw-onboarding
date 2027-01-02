@@ -230,6 +230,36 @@ class DeleteGuestSamplesRetryTest(unittest.TestCase):
         self.assertIs(again["escalated"][0]["case_created"], False)
         self.assertEqual(len(self._case_rows(self._job_id, "voice_delete_overdue")), 1)
 
+    def test_future_publish_timestamp_does_not_start_the_keep_clock(self):
+        now_dt = datetime.now(timezone.utc)
+        sample = self._seed_sample(now_dt - timedelta(days=1))
+        sid = sample["sample_id"]
+        future = _iso(now_dt + timedelta(days=10))
+        self._data(self._state(
+            "output", "--job-id", self._job_id,
+            "--field", "publish_timestamp", "--value", future))
+        state = DS._load_state(str(self.db))
+        out = DS._first_pass(state, now_dt)
+        self.assertEqual(out["updated"], [])
+        self.assertIsNone(self._read_sample(sid)["first_published_at"])
+
+    def test_live_publish_timestamp_starts_the_keep_clock(self):
+        now_dt = datetime.now(timezone.utc)
+        sample = self._seed_sample(now_dt - timedelta(days=1))
+        sid = sample["sample_id"]
+        published = now_dt - timedelta(hours=1)
+        self._data(self._state(
+            "output", "--job-id", self._job_id,
+            "--field", "publish_timestamp", "--value", _iso(published)))
+        state = DS._load_state(str(self.db))
+        out = DS._first_pass(state, now_dt)
+        self.assertEqual([item["sample_id"] for item in out["updated"]], [sid])
+        after = self._read_sample(sid)
+        self.assertIsNotNone(after["first_published_at"])
+        stored = DS._parse_ts(after["first_published_at"])
+        self.assertEqual(stored.replace(microsecond=0),
+                         published.replace(microsecond=0))
+
     def test_due_deletes_rendered_turns_with_its_own_proof(self):
         sample = self._seed_sample(datetime(2020, 1, 1, tzinfo=timezone.utc))
         sid = sample["sample_id"]

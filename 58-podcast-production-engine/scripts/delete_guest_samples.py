@@ -344,24 +344,30 @@ def _approved_use(speaker, state):
     return True
 
 
-def _is_published_job(job):
+def _is_published_job(job, now_dt=None):
+    """True only when the episode is really live: a Podbean publish_timestamp
+    at or before now, or a recorded Podbean permalink. A future scheduled
+    publish_timestamp is not live yet and never starts the keep clock."""
     if not job:
         return False
-    if (job.get("publish_timestamp") or "").strip():
-        return True
+    now_dt = now_dt or _now_dt()
+    raw_ts = (job.get("publish_timestamp") or "").strip()
+    if raw_ts:
+        ts = _parse_ts(raw_ts)
+        return ts is not None and ts <= now_dt
     if (job.get("podbean_permalink") or "").strip():
         return True
-    return (job.get("status") or "") == "complete"
+    return False
 
 
-def _publish_time(job):
-    """The real publish time: the Podbean publish_timestamp, else the time the
-    job completed."""
-    for key in ("publish_timestamp", "completed_at"):
-        dt = _parse_ts(job.get(key))
-        if dt is not None:
-            return dt
-    return None
+def _publish_time(job, now_dt=None):
+    """The real publish time: the Podbean publish_timestamp when it is at or
+    before now. Never completed_at and never a future scheduled date."""
+    now_dt = now_dt or _now_dt()
+    dt = _parse_ts(job.get("publish_timestamp"))
+    if dt is None or dt > now_dt:
+        return None
+    return dt
 
 
 def _deadline(sample, rules=None):
@@ -422,7 +428,8 @@ def _delete_retry_needed(sample):
 # ---------------------------------------------------------------------------
 # first pass: record first_published_at and expires_at from the real publish time
 # ---------------------------------------------------------------------------
-def _first_pass(state):
+def _first_pass(state, now_dt=None):
+    now_dt = now_dt or _now_dt()
     updated = []
     errors = []
     for sample in state["samples"]:
@@ -438,8 +445,8 @@ def _first_pass(state):
             if _left_out_of_roundtable(sp, state):
                 continue
             job = state["jobs"].get(sp.get("job_id"))
-            if _is_published_job(job):
-                dt = _publish_time(job)
+            if _is_published_job(job, now_dt):
+                dt = _publish_time(job, now_dt)
                 if dt is not None:
                     times.append(dt)
         if not times:
@@ -1077,7 +1084,7 @@ def main(argv=None):
     except StateReadError as exc:
         sys.stderr.write("state error: %s\n" % exc)
         return EXIT_ERROR
-    first = _first_pass(state)
+    first = _first_pass(state, now_dt)
     if args.request:
         out = _run_request(args.contact_id, state, rules, db_path, state_dir, now_dt)
     elif args.due:
