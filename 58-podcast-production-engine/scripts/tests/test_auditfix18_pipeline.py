@@ -340,3 +340,24 @@ def test_every_paid_content_step_context_carries_the_client_id():
         payload = _payload_from_command(command)
         assert payload["context"]["client"] == "client-abc-123", step
         assert payload["context"]["client_id"] == "client-abc-123", step
+
+
+# --- (8) Personal episodes append to the running spreadsheet ---------------
+
+def test_personal_terminal_action_appends_the_sheet_row(tmp_path, capsys):
+    import argparse
+    db, job = _create(tmp_path, mode="personal_podcast_style")
+    cp = d._checkpoint(job, 17)
+    _state(db, "receipt", "begin", "--job-id", job, "--step", "17",
+           "--action", cp["action"], "--idempotency-key", cp["idempotency_key"])
+    state_dir = tmp_path / "client-state"
+    rc = d.cmd_terminal_action(argparse.Namespace(
+        job_id=job, db_path=str(db), state_dir=str(state_dir),
+        work_dir=str(tmp_path / "work"), json=True))
+    out = json.loads(capsys.readouterr().out)
+    assert rc == d.EXIT_OK
+    assert out["kind"] == "running-spreadsheet"
+    sheets = list(state_dir.glob("*.csv"))
+    assert len(sheets) == 1
+    lines = sheets[0].read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2 and "vulnerable" in lines[1]

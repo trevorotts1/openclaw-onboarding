@@ -2334,10 +2334,13 @@ def cmd_terminal_action(args) -> int:
         record_file = work_dir / "step-17-episode-record.json"
         record_file.write_text(json.dumps(_job_record(ps, db_path, args.job_id), ensure_ascii=False),
                                encoding="utf-8")
+        # personal_spreadsheet.py defines --json on its subcommands, so it
+        # must follow the append subcommand or argparse exits 2.
         command = _boundary_command("PODCAST_PERSONAL_SPREADSHEET_CMD",
-                                    [sys.executable, _script("personal_spreadsheet.py")]) + ["--state-dir", args.state_dir,
-                   "--json", "append", "--client-id", row["client_id"], "--record-file",
-                   str(record_file), "--mode", "personal_podcast_style"]
+                                    [sys.executable, _script("personal_spreadsheet.py")]) + [
+                   "--state-dir", args.state_dir, "append", "--json",
+                   "--client-id", row["client_id"], "--record-file", str(record_file),
+                   "--mode", "personal_podcast_style"]
         kind = "running-spreadsheet"
     else:
         conn = ps.connect(db_path)
