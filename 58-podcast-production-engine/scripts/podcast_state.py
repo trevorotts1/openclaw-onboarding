@@ -3128,10 +3128,33 @@ def _permission_grant(conn, args):
     _emit(args, out)
 
 
+def _permission_scope_mismatch(conn, perm, job) -> str:
+    """Name of the scope field a permission does not share with the job, or "".
+
+    A voice permission may be used only by the same client, the same show and
+    the same guest: the job's contact, or a guest speaker row on that job (Duo
+    and Roundtable jobs carry each invited guest as a speaker row)."""
+    if str(perm["client_id"] or "").strip() != str(job["client_id"] or "").strip():
+        return "client"
+    p_show = str(perm["show_name"] or "").strip().casefold()
+    if not p_show or p_show != str(job["show_name"] or "").strip().casefold():
+        return "show"
+    p_guest = canonical_guest_id(perm["contact_id"])
+    guests = {canonical_guest_id(job["contact_id"])}
+    for row in conn.execute(
+            "SELECT contact_id FROM podcast_speakers WHERE job_id = ? AND role = 'guest'",
+            (job["job_id"],)).fetchall():
+        guests.add(canonical_guest_id(row["contact_id"]))
+    guests.discard("")
+    if not p_guest or p_guest not in guests:
+        return "guest"
+    return ""
+
+
 def _permission_reserve(conn, args):
     if not args.permission_id or not args.job_id:
         raise UsageError("permission reserve requires --permission-id and --job-id")
-    _load_job(conn, args.job_id)
+    job = _load_job(conn, args.job_id)
     ts = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -3143,6 +3166,11 @@ def _permission_reserve(conn, args):
         if perm["state"] == "revoked":
             raise WriterRefused(
                 "permission %s is revoked; reserve refused" % args.permission_id)
+        mismatch = _permission_scope_mismatch(conn, perm, job)
+        if mismatch:
+            raise WriterRefused(
+                "permission %s was granted for a different %s than job %s; reserve refused"
+                % (args.permission_id, mismatch, args.job_id))
         use_row = conn.execute(
             "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
             (args.permission_id, args.job_id),
