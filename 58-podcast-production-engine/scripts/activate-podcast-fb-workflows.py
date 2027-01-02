@@ -640,8 +640,12 @@ def main() -> int:
             print(f"[DRY ] {key} {wid} status={status_now} route={used} report_only=True")
             continue
         # Mutation stays on the private rail: read the full workflowData, fill, publish.
-        _, wf = _req(tok, "GET", f"/workflow/{loc}/{wid}")
-        templates = copy.deepcopy((wf.get("workflowData") or {}).get("templates", []))
+        gc, wf = _req(tok, "GET", f"/workflow/{loc}/{wid}")
+        templates = copy.deepcopy((wf.get("workflowData") or {}).get("templates", [])) if isinstance(wf, dict) else []
+        if gc != 200 or not templates:
+            print(f"[FAIL] {key} {wid}: could not read the workflow before writing (http={gc}); skipped")
+            ok_all = False
+            continue
         filled = []
         for s in templates:
             a = s.get("attributes", {}); typ = s.get("type") or a.get("type")
