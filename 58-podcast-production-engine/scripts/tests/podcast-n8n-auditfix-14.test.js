@@ -23,30 +23,41 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(guard({ ...base, type: 'private' }).guard_ok, false);
   assert.strictEqual(guard({ ...base, status: 'draft' }).guard_ok, false);
 }
-// Readback failure: the response claims a rollback only when the rollback call
-// was confirmed; otherwise it says the episode may still be public.
+// Readback failure: a rollback counts as confirmed only when the reply clearly
+// says the episode is a draft; any other answer, including 2xx with no status,
+// says the episode may still be public.
 {
   const [w, N] = load('podbean-publish.workflow.json');
   const expr = N['Respond  --  Publish Readback Failed'].parameters.responseBody;
   const fn = new Function('$', 'return ' + expr.replace(/^=\{\{/, '').replace(/\}\}$/, ''));
-  const run = (rollback) => fn((name) => ({
-    first: () => ({ json: name.startsWith('Podbean  --  Rollback')
-      ? rollback
-      : { episode: { id: 'E1' }, readback_errors: ['readback: logo is empty'] } })
-  }));
-  const unconfirmed = run({ statusCode: 500, body: {} });
-  assert.strictEqual(unconfirmed.rolled_back, false);
-  assert.ok(unconfirmed.detail.includes('may still be public'));
-  assert.ok(!/rolled back|rollback to draft was confirmed/i.test(unconfirmed.detail));
-  const timedOut = run({});
-  assert.strictEqual(timedOut.rolled_back, false);
-  assert.ok(timedOut.detail.includes('may still be public'));
+  const markExpr = N['Idempotency  --  Mark Failed (Readback)'].parameters.columns.value.reason;
+  const markFn = new Function('$', 'return ' + markExpr.replace(/^=\{\{/, '').replace(/\}\}$/, ''));
+  const nodeJson = (name, rollback) => {
+    if (name.startsWith('Podbean  --  Rollback')) return rollback;
+    if (name.startsWith('Set Upload Keys')) return { episode_number: 3 };
+    return { episode: { id: 'E1' }, readback_errors: ['readback: logo is empty'] };
+  };
+  const run = (rollback) => fn((name) => ({ first: () => ({ json: nodeJson(name, rollback) }) }));
+  const runMark = (rollback) => JSON.parse(markFn((name) => ({ first: () => ({ json: nodeJson(name, rollback) }) })));
+  for (const [label, rollback] of [
+    ['http error', { statusCode: 500, body: {} }],
+    ['no response', {}],
+    ['2xx with no status', { statusCode: 200, body: {} }],
+    ['2xx with empty episode', { statusCode: 200, body: { episode: {} } }],
+    ['2xx with live status', { statusCode: 200, body: { episode: { status: 'publish' } } }]
+  ]) {
+    const unconfirmed = run(rollback);
+    assert.strictEqual(unconfirmed.rolled_back, false, label);
+    assert.ok(unconfirmed.detail.includes('may still be public'), label);
+    assert.ok(!/rolled back|rollback to draft was confirmed/i.test(unconfirmed.detail), label);
+    const marked = runMark(rollback);
+    assert.strictEqual(marked.rolled_back, false, label + ' (mark)');
+    assert.strictEqual(marked.reason, 'publish_readback_failed', label + ' (mark)');
+  }
   const confirmed = run({ statusCode: 200, body: { episode: { status: 'draft' } } });
   assert.strictEqual(confirmed.rolled_back, true);
   assert.ok(confirmed.detail.includes('confirmed'));
-  const stillLive = run({ statusCode: 200, body: { episode: { status: 'publish' } } });
-  assert.strictEqual(stillLive.rolled_back, false);
-  assert.ok(stillLive.detail.includes('may still be public'));
+  assert.strictEqual(runMark({ statusCode: 200, body: { episode: { status: 'draft' } } }).rolled_back, true);
   const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
   assert.deepStrictEqual(tg('IF  --  Readback Passed', 1), ['Podbean  --  Rollback Unpublish Created Episode']);
   assert.ok(tg('Podbean  --  Rollback Unpublish Created Episode').includes('Respond  --  Publish Readback Failed'));
