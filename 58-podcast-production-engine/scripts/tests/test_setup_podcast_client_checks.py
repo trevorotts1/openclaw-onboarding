@@ -751,5 +751,17 @@ class RosterAndListStrictnessTests(_Case):
         self.assertIn("malformed", note)
 
 
+class SnapshotDocTests(unittest.TestCase):
+    """The guide states truthfully when a snapshot is sent to the sheet location."""
+
+    def test_doc_states_the_one_snapshot_request_to_the_sheet_location(self):
+        text = (_ENGINE / "CLIENT-SETUP.md").read_text(encoding="utf-8")
+        self.assertNotIn("never pushes a snapshot", text)
+        self.assertNotIn("No snapshot push, no account push", text)
+        self.assertIn("STEP 0", text)
+        self.assertIn("client.location_id", text)
+        self.assertIn("only snapshot action", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,9 @@
 # changed, 4 incomplete (a step is PENDING or FAIL).
 #
 # Call existing helpers only. This tool never messages a guest, publishes an
-# episode, switches a survey link, or pushes a snapshot. Steps that need a
+# episode, switches a survey link, or starts a snapshot push of its own; its
+# one snapshot action is the existing provisioner's STEP 0 request sent to the
+# one client location named in the sheet (client.location_id). Steps that need a
 # person, a separate gate or the workflow builder are printed as manual
 # handoffs, recorded PENDING, and keep the setup incomplete until confirmed
 # after their read-back. Private step receipts live outside Git under

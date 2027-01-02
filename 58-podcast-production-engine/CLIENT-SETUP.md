@@ -53,7 +53,7 @@ A gate holds only the step it names. Never guess a value a gate owns.
 | G2 | The client chooses the two production models | The sheet names both; the kit refuses blank and refuses the same model twice. Never changes another account. |
 | G6 | Brand images, legal name, help phone, sign-off | The sheet names them; placeholder copy and gray boxes are refused at the survey fill read-back. |
 | G7 | Lawyer review of the voice permission and terms | F28 and voice paths stay off. The kit never turns them on. |
-| G8 | Permission to refresh the master only | The kit never pushes a snapshot; it reads the checked master from the registry. |
+| G8 | Permission to refresh the master only | The kit never edits the master or the snapshot registry; it reads the checked master from the registry. Its one snapshot action is the existing provisioner's STEP 0 request sent to the one client location named in the sheet (step 4), never to another account. |
 | G9 | Facebook page, ad account and connected lead form | The sheet names them. Ads stay off, traffic held, triggers selected by hand. |
 | G10 | Permission to switch links for the named installation | The survey link switch is the last step and refuses until every other step is OK. |
 | G13 | Private recording folder and access | The sheet holds references only (folder and account); never a value in the repo. |
@@ -379,7 +379,10 @@ Facebook workflows before the `facebook_triggers` step.
 
 The provisioner's STEP 0 requests the automated snapshot push into the
 explicit location, only when `--location-id` is given; the explicit value is
-never inferred from the environment. Before the run, compare the approved
+never inferred from the environment and this kit always passes it. That request
+goes to the one client Convert and Flow location in the sheet
+(`client.location_id`) and no other account; it is the only snapshot action the
+kit causes. Before the run, compare the approved
 master and destination; protect branding, sender, links, custom values, routes,
 credentials and channels; if the import would overwrite them, stop.
 
@@ -851,7 +854,10 @@ Per-step undo is in the steps table and each step above.
 
 - No guest message. Convert and Flow sends every message.
 - No publish, no Podbean call, no episode upload.
-- No snapshot push, no account push, no link switch.
+- No snapshot push of its own. The one exception is the provisioner's STEP 0
+  automated snapshot request, delegated by step 4 to the one client location
+  named in the sheet (`client.location_id`) and to no other account. No other
+  account push, no link switch.
 - No custom value outside the three invite hook names, and only in the sheet's
   own Convert and Flow location.
 - No contact field created, changed or deleted; the share field check only
