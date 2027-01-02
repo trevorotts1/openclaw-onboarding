@@ -70,6 +70,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -964,26 +965,88 @@ def _form_client_and_location(payload, data):
     return client_id, location_id
 
 
-def _form_guests(data):
-    """The guest slots on the host form, in order. An empty optional slot is
-    skipped. Each guest carries the okay-to-text answer (per guest, else the
-    form-level one)."""
-    raw = data.get("guests")
-    if not isinstance(raw, list):
-        return []
-    form_text_ok = _truthy(data.get("text_ok"))
+def _form_fields(payload):
+    """Host form values: the nested data object kept as before, plus the flat
+    top-level text fields a Convert and Flow workflow sends."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    fields = dict(data)
+    for key, value in payload.items():
+        if key != "data":
+            fields[key] = value
+    return fields
+
+
+def _form_yes(value):
+    """The okay-to-text checkbox: the option's own words (Yes), yes, true or a
+    JSON true count; empty or anything else is no."""
+    if isinstance(value, bool):
+        return value
+    return _clean(value).lower() in ("yes", "true")
+
+
+def _form_slot_text(value):
+    return " ".join(_clean(value).split())
+
+
+def _form_submission_id(fields):
+    """Stable id from the contact, topic, question and guest list when the
+    sender sends no event id, so the same form twice is one Roundtable and a
+    changed topic is a new one."""
+    raw = fields.get("guests")
     guests = []
-    for entry in raw:
-        if not isinstance(entry, dict):
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict):
+                guests.append([_form_slot_text(entry.get(key))
+                               for key in ("name", "email", "mobile")])
+    else:
+        for index in range(1, 5):
+            guests.append([_form_slot_text(fields.get("guest_%d_%s" % (index, part)))
+                           for part in ("name", "email", "mobile")])
+    seed = [
+        _form_slot_text(fields.get("contact_id") or fields.get("host_contact_id")),
+        _form_slot_text(fields.get("topic")),
+        _form_slot_text(fields.get("main_question")),
+        guests,
+    ]
+    text = json.dumps(seed, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def _form_guests(fields):
+    """The guest slots on the host form, in order. Nested guests[] entries
+    work as before; a flat form sends guest_1 to guest_4 name, email and
+    mobile as text. An all-empty slot is skipped; a partly filled slot stays
+    marked partial so it goes to a person. Each guest carries the okay-to-text
+    answer (per guest, else the form checkbox)."""
+    form_text_ok = _form_yes(fields.get("guest_text_ok")
+                             if "guest_text_ok" in fields else fields.get("text_ok"))
+    raw = fields.get("guests")
+    guests = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            name = _clean(entry.get("name") or entry.get("display_name"))
+            email = _clean(entry.get("email"))
+            phone = _normalize_phone(entry.get("mobile") or entry.get("phone"))
+            if not (name or email or phone):
+                continue
+            text_ok = _form_yes(entry.get("text_ok")) if "text_ok" in entry else form_text_ok
+            guests.append({"name": name, "email": email, "phone": phone,
+                           "text_ok": bool(text_ok)})
+        return guests
+    for index in range(1, 5):
+        name = _clean(fields.get("guest_%d_name" % index))
+        email = _clean(fields.get("guest_%d_email" % index))
+        mobile = _clean(fields.get("guest_%d_mobile" % index))
+        if not (name or email or mobile):
             continue
-        name = _clean(entry.get("name") or entry.get("display_name"))
-        email = _clean(entry.get("email"))
-        phone = _normalize_phone(entry.get("mobile") or entry.get("phone"))
-        if not (name or email or phone):
-            continue
-        text_ok = _truthy(entry.get("text_ok")) if "text_ok" in entry else form_text_ok
-        guests.append({"name": name, "email": email, "phone": phone,
-                       "text_ok": bool(text_ok)})
+        guests.append({"name": name, "email": email,
+                       "phone": _normalize_phone(mobile),
+                       "text_ok": bool(form_text_ok),
+                       "partial": not (name and email and mobile),
+                       "slot": index})
     return guests
 
 
@@ -1005,14 +1068,17 @@ def _form_problems(topic, main_question, host_contact, show_name, host_name, gue
     if len(guests) > _roundtable_max_guests():
         problems.append("too_many_guests")
     for index, guest in enumerate(guests, start=1):
+        slot = guest.get("slot") or index
+        if guest.get("partial"):
+            problems.append("guest_%d_incomplete" % slot)
         if not guest["name"]:
-            problems.append("guest_%d_missing_name" % index)
+            problems.append("guest_%d_missing_name" % slot)
         if not guest["email"] and not guest["phone"]:
-            problems.append("guest_%d_missing_email_and_mobile" % index)
+            problems.append("guest_%d_missing_email_and_mobile" % slot)
         if guest["email"] and not EMAIL_RE.match(guest["email"]):
-            problems.append("guest_%d_email_invalid" % index)
+            problems.append("guest_%d_email_invalid" % slot)
         if guest["phone"] and not PHONE_RE.match(guest["phone"]):
-            problems.append("guest_%d_mobile_invalid" % index)
+            problems.append("guest_%d_mobile_invalid" % slot)
     return problems
 
 
@@ -1106,15 +1172,15 @@ def _invite_form_guests(db_path, job, group, guests, now):
 
 def cmd_form(args):
     payload = _load_payload(args.payload)
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    fields = _form_fields(payload)
     db_path = _resolve_db_path(args.db_path)
     now = _now()
-    host_contact = _clean(payload.get("contact_id") or data.get("host_contact_id"))
-    topic = _clean(data.get("topic"))
-    main_question = _clean(data.get("main_question"))
-    show_name = _clean(data.get("show_name"))
-    host_name = _clean(data.get("host_name"))
-    guests = _form_guests(data)
+    host_contact = _clean(payload.get("contact_id") or fields.get("host_contact_id"))
+    topic = _clean(fields.get("topic"))
+    main_question = _clean(fields.get("main_question"))
+    show_name = _clean(fields.get("show_name"))
+    host_name = _clean(fields.get("host_name"))
+    guests = _form_guests(fields)
     problems = _form_problems(topic, main_question, host_contact, show_name,
                               host_name, guests)
     if problems:
@@ -1127,15 +1193,15 @@ def cmd_form(args):
                "action": "case_opened" if case.get("opened") else "case_failed",
                "reasons": problems, "case": case, "now": _iso(now)})
         return EXIT_OK if case.get("opened") else EXIT_ERROR
-    client_id, location_id = _form_client_and_location(payload, data)
-    submission = _clean(data.get("form_submission_id") or payload.get("event_id"))
+    client_id, location_id = _form_client_and_location(payload, fields)
+    submission = _clean(fields.get("form_submission_id") or payload.get("event_id"))
     if not submission:
-        raise UsageError("roundtable form has no submission id")
+        submission = _form_submission_id(fields)
     job_key = "rt-" + submission
-    style = _clean(data.get("style")).lower()
+    style = _clean(fields.get("style")).lower()
     if style not in ROUNDTABLE_STYLES:
         style = ROUNDTABLE_DEFAULT_STYLE
-    host_first = _clean(data.get("host_first_name")) or host_name.split()[0]
+    host_first = _clean(fields.get("host_first_name")) or host_name.split()[0]
     ledger_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)),
                               ROUNDTABLE_LEDGER_DIRNAME)
     out = _write_state(db_path, [

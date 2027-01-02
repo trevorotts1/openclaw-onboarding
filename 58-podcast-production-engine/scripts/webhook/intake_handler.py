@@ -66,6 +66,7 @@ Inbound webhook signature verification (HMAC-SHA256):
 """
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -121,6 +122,11 @@ EVENT_SOURCE = "podcast-event"
 EVENT_FOLDER_NAME = "events"
 EVENT_TERMINAL_DIRS = ("done", "failed", "unknown")
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# The host's Start a Roundtable form event. A Convert and Flow workflow can
+# send only flat text fields with no list and no unique submission id, so the
+# door makes the shared event fields when they are not sent.
+ROUNDTABLE_START = "roundtable_start"
+ROUNDTABLE_GUEST_SLOTS = 4
 # Guest mic refusal (audit fix): one extra field, screen, is voice or answer.
 MIC_REFUSED = "mic_refused"
 MIC_SCREENS = ("voice", "answer")
@@ -476,6 +482,70 @@ def _event_validation_error(body):
     return None
 
 
+def _plain_text(value):
+    if value is None:
+        return ""
+    return " ".join(str(value).split())
+
+
+def _roundtable_fields(body):
+    """Host form values: a nested data object plus flat top-level fields."""
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    fields = dict(data)
+    for key, value in body.items():
+        if key != "data":
+            fields[key] = value
+    return fields
+
+
+def _roundtable_stable_id(body):
+    """Stable event id from the contact, topic, question and guest list, so a
+    repeat of the same host form is one Roundtable and a changed topic is new."""
+    fields = _roundtable_fields(body)
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    guests = []
+    raw = data.get("guests")
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict):
+                guests.append([_plain_text(entry.get(key))
+                               for key in ("name", "email", "mobile")])
+    else:
+        for index in range(1, ROUNDTABLE_GUEST_SLOTS + 1):
+            guests.append([_plain_text(fields.get("guest_%d_%s" % (index, part)))
+                           for part in ("name", "email", "mobile")])
+    seed = [
+        _plain_text(body.get("contact_id") or data.get("host_contact_id")),
+        _plain_text(fields.get("topic")),
+        _plain_text(fields.get("main_question")),
+        guests,
+    ]
+    text = json.dumps(seed, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def _blank_event_field(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _normalize_roundtable_event(body):
+    """A Convert and Flow workflow sends only flat text fields with no event
+    id or time. Give a roundtable_start event those two shared event fields,
+    deriving a stable id; any supplied value stays as sent, so every other
+    event and any bad supplied field still fail the normal validation."""
+    if not isinstance(body, dict) or body.get("event") != ROUNDTABLE_START:
+        return body
+    if not _blank_event_field(body.get("event_id")) \
+            and not _blank_event_field(body.get("at")):
+        return body
+    out = dict(body)
+    if _blank_event_field(body.get("event_id")):
+        out["event_id"] = _roundtable_stable_id(body)
+    if _blank_event_field(body.get("at")):
+        out["at"] = _iso_now()
+    return out
+
+
 def _event_terminal_dir(events_dir, filename):
     """Return done/failed/unknown when a terminal copy of the event already exists."""
     for sub in EVENT_TERMINAL_DIRS:
@@ -588,6 +658,7 @@ def _handle_event(body, config):
     error result when the event cannot be saved.
     """
     body = _event_envelope(body) or body
+    body = _normalize_roundtable_event(body)
     field = _event_validation_error(body)
     if field:
         return {"ack_http": 200, "status": "rejected", "reason": "invalid_event",

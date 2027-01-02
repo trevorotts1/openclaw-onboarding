@@ -17,6 +17,7 @@
 """The host's Start a Roundtable form starts a Roundtable through the event door."""
 
 import contextlib
+import hmac
 import importlib.util
 import io
 import json
@@ -61,6 +62,28 @@ def _form_data(guests, topic="Money and faith", question="What changed your mind
             "guests": guests}
     data.update(extra)
     return data
+
+
+def _flat_body(guests=None, topic="Money and faith", question="What changed your mind?",
+               text_ok="Yes", **extra):
+    """Exactly the flat text body a Convert and Flow workflow sends: no list
+    and no unique submission id."""
+    if guests is None:
+        guests = [("Guest One", "guest1@example.test", "+1 301-555-0101"),
+                  ("Guest Two", "guest2@example.test", "+1 301-555-0102")]
+    body = {"source": "podcast-event", "event": "roundtable_start",
+            "contact_id": HOST_CONTACT, "location_id": LOC,
+            "topic": topic, "main_question": question,
+            "show_name": "Fixture Show", "host_name": "Host Person",
+            "guest_text_ok": text_ok}
+    for index in range(1, 5):
+        entry = guests[index - 1] if index <= len(guests) and guests[index - 1] \
+            else ("", "", "")
+        body["guest_%d_name" % index] = entry[0]
+        body["guest_%d_email" % index] = entry[1]
+        body["guest_%d_mobile" % index] = entry[2]
+    body.update(extra)
+    return body
 
 
 class RoundtableStartFormTests(unittest.TestCase):
@@ -276,6 +299,72 @@ class RoundtableStartFormTests(unittest.TestCase):
                            (GR.ROUNDTABLE_NO_TEXT_CASE_KIND,))
         self.assertEqual(len(cases), 1)
 
+    def _flat_path(self, body=None, name="flat_form.json"):
+        path = self.root / name
+        path.write_text(json.dumps(body if body is not None else _flat_body()),
+                        encoding="utf-8")
+        return path
+
+    def test_flat_body_skips_empty_slots_and_makes_one_roundtable_per_form(self):
+        path = self._flat_path()
+        rc, out = self._form(path)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["status"], "started", out)
+        self.assertEqual(len(out["invited"]), 2, out)
+        self.assertEqual([e["display_name"] for e in out["invited"]],
+                         ["Guest One", "Guest Two"])
+        jobs = self._rows("SELECT * FROM podcast_jobs")
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["product"], "roundtable")
+        # The same flat form again keeps the one Roundtable.
+        rc, again = self._form(path)
+        self.assertEqual(rc, 0, again)
+        self.assertEqual(again["action"], "already_invited", again)
+        self.assertEqual(len(self._rows("SELECT * FROM podcast_jobs")), 1)
+        self.assertEqual(len(self.invitation_rows), 2)
+        # A changed topic is a new Roundtable.
+        other = self._flat_path(_flat_body(topic="A new topic"), "flat_changed.json")
+        rc, changed = self._form(other)
+        self.assertEqual(rc, 0, changed)
+        self.assertEqual(changed["status"], "started", changed)
+        self.assertEqual(len(self._rows("SELECT * FROM podcast_jobs")), 2)
+
+    def test_flat_form_never_prints_guest_phone_numbers(self):
+        path = self._flat_path()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = GR.main(["--db-path", str(self.db), "form", "--payload", str(path)])
+        text = buf.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn("301-555-0101", text)
+        self.assertNotIn("13015550101", text)
+
+    def test_half_filled_flat_slot_goes_to_a_person(self):
+        for entry in (("Guest Three", "", ""),
+                      ("Guest Three", "guest3@example.test", "")):
+            body = _flat_body(guests=[
+                ("Guest One", "guest1@example.test", "+1 301-555-0101"),
+                ("Guest Two", "guest2@example.test", "+1 301-555-0102"),
+                entry])
+            rc, out = self._form(self._flat_path(body, "flat_partial.json"))
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out["status"], "needs_person", out)
+            self.assertIn("guest_3_incomplete", out["reasons"])
+            self.assertEqual(self._rows("SELECT * FROM podcast_jobs"), [])
+            self.assertEqual(len(self._rows(
+                "SELECT * FROM podcast_cases WHERE kind = ?",
+                (GR.ROUNDTABLE_FORM_CASE_KIND,))), 1)
+
+    def test_flat_guest_text_ok_accepts_only_a_clear_yes(self):
+        mk = lambda value: _flat_body(text_ok=value)
+        for value in ("Yes", "yes", "true", "TRUE", True):
+            guest = GR._form_guests(GR._form_fields(mk(value)))[0]
+            self.assertIs(guest["text_ok"], True, repr(value))
+        for value in ("", "No", "false", "1", "maybe",
+                      "The guests said it is okay to text them."):
+            guest = GR._form_guests(GR._form_fields(mk(value)))[0]
+            self.assertIs(guest["text_ok"], False, repr(value))
+
 
 class RoundtableStartEventDoorTests(unittest.TestCase):
     def setUp(self):
@@ -309,6 +398,104 @@ class RoundtableStartEventDoorTests(unittest.TestCase):
         body = {"source": "podcast-event", "event_id": "ev_door_rt",
                 "event": "roundtable_start", "at": "2027-01-01T12:00:00Z"}
         self.assertIsNone(IH._event_validation_error(body))
+
+    def test_flat_body_gets_a_stable_event_id_and_keeps_nested_events_working(self):
+        with mock.patch.object(IH, "JOB_EVENTS_SCRIPT", str(self.root / "none.py")):
+            one = IH.handle(dict(_flat_body()), {"base": str(self.root / "base")})
+            two = IH.handle(dict(_flat_body()), {"base": str(self.root / "base")})
+            changed = IH.handle(_flat_body(topic="A new topic"),
+                                {"base": str(self.root / "base")})
+        self.assertEqual(one.get("status"), "accepted", one)
+        self.assertEqual(one.get("event"), "roundtable_start")
+        event_id = one.get("event_id")
+        self.assertRegex(event_id, r"^[0-9a-f]{32}$")
+        self.assertEqual(two.get("status"), "accepted", two)
+        self.assertTrue(two.get("duplicate"), two)
+        self.assertEqual(two.get("event_id"), event_id)
+        self.assertNotEqual(changed.get("event_id"), event_id)
+        saved = json.loads((self.events / (event_id + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual(saved.get("event"), "roundtable_start")
+        self.assertTrue(saved.get("at"))
+        self.assertEqual(saved.get("topic"), "Money and faith")
+        event, problems = JE._validate_event(saved, event_id + ".json")
+        self.assertEqual(problems, [])
+        self.assertEqual(event["event"], "roundtable_start")
+        self.assertTrue((self.events / (changed["event_id"] + ".json")).is_file())
+        nested = {"source": "podcast-event", "event_id": "ev_nested_rt",
+                  "event": "roundtable_start", "at": "2027-01-01T12:00:00Z",
+                  "contact_id": HOST_CONTACT,
+                  "data": _form_data([_guest("Guest One", "g1@example.test", "", True),
+                                      _guest("Guest Two", "g2@example.test", "", True)])}
+        with mock.patch.object(IH, "JOB_EVENTS_SCRIPT", str(self.root / "none.py")):
+            kept = IH.handle(nested, {"base": str(self.root / "base")})
+        self.assertEqual(kept.get("status"), "accepted", kept)
+        self.assertEqual(kept.get("event_id"), "ev_nested_rt")
+        other = IH.handle({"source": "podcast-event", "event": "delivery_sent",
+                           "at": "2027-01-01T12:00:00Z", "contact_id": HOST_CONTACT},
+                          {"base": str(self.root / "base")})
+        self.assertEqual(other.get("status"), "rejected", other)
+        self.assertEqual(other.get("invalid_field"), "event_id")
+
+    def test_flat_form_passes_the_same_authorised_door_as_workflow_01(self):
+        secret = "fixture-intake-secret-not-real"
+        flat_path = self.root / "flat_payload.json"
+        flat_path.write_text(json.dumps(_flat_body()), encoding="utf-8")
+        digest = hmac.HMAC(secret.encode("utf-8"), flat_path.read_bytes(),
+                           "sha256").hexdigest()
+        env = {IH.ENV_INBOUND_SECRET: secret, IH.ENV_ROUTE: "podcast-intake-fixture",
+               IH.ENV_LOCATION: LOC,
+               IH.ENV_CONTROLLER: "webhooks/podcast-intake-fixture",
+               "PODCAST_DB_PATH": str(self.db)}
+        with mock.patch.dict(os.environ, env, clear=False), \
+                mock.patch.object(IH, "JOB_EVENTS_SCRIPT", str(self.root / "none.py")):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = IH.main(["handle", "--payload", str(flat_path),
+                                "--base", str(self.root / "base"),
+                                "--mode", "no-flow", "--json",
+                                "--signature", "sha256=" + digest])
+            self.assertEqual(code, IH.EXIT_OK, err.getvalue())
+            ack = json.loads(out.getvalue())
+            self.assertEqual(ack.get("status"), "accepted", ack)
+            self.assertEqual(ack.get("event"), "roundtable_start")
+            self.assertRegex(ack.get("event_id", ""), r"^[0-9a-f]{32}$")
+            self.assertTrue((self.events / (ack["event_id"] + ".json")).is_file())
+        # No secret and no signature: refused, and nothing is saved.
+        unsigned = self.root / "flat_unsigned.json"
+        unsigned.write_text(json.dumps(_flat_body(topic="Another topic")),
+                            encoding="utf-8")
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(IH, "JOB_EVENTS_SCRIPT", str(self.root / "none.py")):
+            os.environ.pop(IH.ENV_INBOUND_SECRET, None)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = IH.main(["handle", "--payload", str(unsigned),
+                                "--base", str(self.root / "base"),
+                                "--mode", "no-flow", "--json"])
+        self.assertEqual(code, IH.EXIT_HANDLER_ERROR)
+        self.assertIn("no PODCAST_INTAKE_INBOUND_SECRET", err.getvalue())
+        # The gateway handoff workflow 01 uses: trusted-gateway + trigger-flow
+        # + registered podcast-intake- route, with no HMAC header.
+        gateway = self.root / "flat_gateway.json"
+        gateway.write_text(json.dumps(_flat_body(topic="Gateway topic")),
+                           encoding="utf-8")
+        env = {IH.ENV_ROUTE: "podcast-intake-fixture", IH.ENV_LOCATION: LOC,
+               IH.ENV_CONTROLLER: "webhooks/podcast-intake-fixture",
+               IH.ENV_SESSION: "podcast:intake:fixture",
+               "PODCAST_DB_PATH": str(self.db)}
+        with mock.patch.dict(os.environ, env, clear=False), \
+                mock.patch.object(IH, "JOB_EVENTS_SCRIPT", str(self.root / "none.py")):
+            os.environ.pop(IH.ENV_INBOUND_SECRET, None)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = IH.main(["handle", "--payload", str(gateway),
+                                "--base", str(self.root / "base"),
+                                "--mode", "trigger-flow", "--trusted-gateway",
+                                "--json"])
+            self.assertEqual(code, IH.EXIT_OK, err.getvalue())
+            ack = json.loads(out.getvalue())
+            self.assertEqual(ack.get("status"), "accepted", ack)
+            self.assertEqual(ack.get("event"), "roundtable_start")
 
     def test_waiting_result_keeps_the_event_pending_for_the_next_sweep(self):
         path = self._write()
